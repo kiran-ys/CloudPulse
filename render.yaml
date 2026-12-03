@@ -1,0 +1,23 @@
+# Render Blueprint: one-click deploy of CloudPulse on Render's free plan.
+# Render builds the Dockerfile and sets $PORT; the app listens on it automatically.
+services:
+  - type: web
+    name: cloudpulse
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true            # redeploys on every push to main
+    envVars:
+      - key: CLOUDPULSE_USER
+        value: admin
+      - key: CLOUDPULSE_PASSWORD
+        sync: false             # Render asks you to type it during setup; never stored in git
+      - key: CLOUDPULSE_SECRET
+        generateValue: true     # random cookie-signing key
+      - key: CLOUDPULSE_AGENT_KEY
+        generateValue: true
+      - key: CLOUDPULSE_INTERVAL
+        value: "5"
+      - key: CLOUDPULSE_ALLOW_STRESS
+        value: "1"

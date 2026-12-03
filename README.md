@@ -98,7 +98,25 @@ docker compose up --build
 Then open http://localhost:8080.
 > On macOS and Windows, Docker runs inside a VM, so the container reports the VM's resources. Run without Docker to monitor your laptop.
 
-## Deployment (production)
+## Deploy free on Render (quickest)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/kiran-ys/CloudPulse)
+
+1. Sign in at [render.com](https://render.com) with GitHub (the free plan needs no card).
+2. Click the button above, or go to **New → Blueprint** and pick this repository. Render reads `render.yaml`.
+3. When asked, type a **CLOUDPULSE_PASSWORD**. The secret and agent key are generated for you.
+4. Click **Apply**. The first build takes about 5 minutes. You then get a URL like `https://cloudpulse-xxxx.onrender.com`; sign in as `admin`.
+
+Every push to `main` redeploys automatically. Local development is unchanged: run it on http://localhost:8080 as above.
+
+**Free-plan limits ([Render docs](https://render.com/docs/free)):**
+- The service sleeps after 15 minutes without visitors, and the next visit takes about a minute to wake it.
+- The SQLite history is wiped when it sleeps or restarts.
+- It monitors Render's container (0.1 CPU, 512 MB), not your laptop.
+
+That's fine for a demo link. For always-on monitoring of a real server, use the VM deployment below.
+
+## Deployment (production VM)
 
 The production stack (`docker-compose.prod.yml`) runs two containers:
 - **cloudpulse** uses the host's process and network namespaces and mounts the host disk read-only, so it monitors the **real server**. It listens only on 127.0.0.1.
