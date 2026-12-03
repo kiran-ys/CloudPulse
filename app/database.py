@@ -41,6 +41,16 @@ CREATE TABLE IF NOT EXISTS incidents (
     status TEXT NOT NULL DEFAULT 'open'
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_start ON incidents(start);
+CREATE TABLE IF NOT EXISTS actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    timestamp REAL NOT NULL,
+    actor TEXT NOT NULL,
+    alert_id INTEGER,
+    action TEXT NOT NULL,
+    target TEXT,
+    ok INTEGER NOT NULL,
+    message TEXT
+);
 """
 
 # Columns added after v1; added to existing databases on startup.
@@ -130,6 +140,38 @@ class Database:
             for k in ("explanation", "recommendations", "processes", "root_cause"):
                 d[k] = json.loads(d[k] or "null")
             d["acknowledged"] = bool(d["acknowledged"])
+            out.append(d)
+        return out
+
+    def get_alert(self, alert_id: int) -> dict | None:
+        with self._cursor() as c:
+            c.execute("SELECT * FROM alerts WHERE id=?", (alert_id,))
+            r = c.fetchone()
+        if not r:
+            return None
+        d = dict(r)
+        for k in ("explanation", "recommendations", "processes", "root_cause"):
+            d[k] = json.loads(d[k] or "null")
+        d["acknowledged"] = bool(d["acknowledged"])
+        return d
+
+    # ---- self-healing audit log ----
+    def log_action(self, actor: str, action: str, target: dict, ok: bool, message: str, alert_id: int | None = None) -> int:
+        with self._cursor() as c:
+            c.execute("INSERT INTO actions (timestamp,actor,alert_id,action,target,ok,message) VALUES (?,?,?,?,?,?,?)",
+                      (time.time(), actor, alert_id, action, json.dumps(target), int(ok), message))
+            return c.lastrowid
+
+    def list_actions(self, limit: int = 50, since: float = 0, until: float | None = None) -> list[dict]:
+        with self._cursor() as c:
+            c.execute("SELECT * FROM actions WHERE timestamp>=? AND timestamp<=? ORDER BY timestamp DESC LIMIT ?",
+                      (since, until or 9e12, limit))
+            rows = c.fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["target"] = json.loads(d["target"] or "null")
+            d["ok"] = bool(d["ok"])
             out.append(d)
         return out
 

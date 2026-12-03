@@ -11,6 +11,7 @@
   <div class="brand"><span class="pulse"></span>CloudPulse</div>
   <div id="sysinfo" class="muted">loading…</div>
   <div id="overall" class="badge normal">—</div>
+  <a id="report-link" href="/report" target="_blank">Measurement report</a>
   <button id="stress" title="Load every CPU core for 45 s to demonstrate detection, root cause and incidents">Run stress test</button>
   <button id="logout" hidden>Log out</button>
 </header>
@@ -50,6 +51,11 @@
   <section class="panel">
     <h2>Incident timeline <span class="muted">related alerts grouped; resolves after 5 quiet minutes</span></h2>
     <div id="incidents"><p class="muted">No incidents in the last 24 hours.</p></div>
+  </section>
+
+  <section class="panel">
+    <h2>Self-healing audit log <span class="muted" id="heal-mode"></span></h2>
+    <div id="actions-log"><p class="muted">No actions taken yet. Use "Fix it" on an alert.</p></div>
   </section>
 
   <section class="panel">

@@ -111,6 +111,7 @@ function renderAlert(a) {
       ${renderRootCause(a.root_cause)}
       <b>Recommended actions:</b><ol>${(a.recommendations || []).map((r) => `<li>${esc(r)}</li>`).join("")}</ol>
       ${procs}
+      <div class="heal" id="heal-${a.id}"><button class="fix" onclick="loadFixes(${a.id})">Fix it: show self-healing actions</button></div>
       ${a.acknowledged ? '<span class="muted">Acknowledged</span>' : `<button onclick="ack(${a.id})">Acknowledge</button>`}
     </div></details>`;
 }
@@ -172,13 +173,73 @@ async function refreshIncidents() {
   } catch (e) {}
 }
 
+// ---------- self-healing ----------
+const healCache = {};
+async function loadFixes(alertId) {
+  const box = $(`#heal-${alertId}`);
+  box.innerHTML = '<span class="muted">Loading actions…</span>';
+  try {
+    const r = await api(`/api/alerts/${alertId}/actions`);
+    healCache[alertId] = r.actions;
+    if (!r.enabled) { box.innerHTML = '<span class="muted">Self-healing is disabled on this server.</span>'; return; }
+    if (!r.actions.length) { box.innerHTML = '<span class="muted">No automatic fix for this alert type; follow the recommended actions above.</span>'; return; }
+    box.innerHTML = `<b>Self-healing actions</b> <span class="muted">(each shows a preview before anything changes)</span><div class="fixes">${
+      r.actions.map((x, i) => `<button class="fix risk-${x.risk}" onclick="previewFix(${alertId}, ${i})" title="${esc(x.summary)}">${esc(x.label)}${x.target.name ? `: ${esc(x.target.name)}` : ""} <small>${x.risk} risk</small></button>`).join("")
+    }</div>`;
+  } catch (e) { box.innerHTML = `<span class="err">${esc(e.message)}</span>`; }
+}
+
+async function previewFix(alertId, i) {
+  const x = healCache[alertId][i], box = $(`#heal-${alertId}`);
+  try {
+    const r = await fetch("/api/actions/preview", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: x.type, target: x.target }) });
+    const p = await r.json();
+    if (!r.ok) { box.insertAdjacentHTML("beforeend", `<p class="err">${esc(p.detail)}</p>`); return; }
+    const extra = p.sample?.length ? `\n\nExamples:\n${p.sample.join("\n")}` : "";
+    if (!confirm(`${p.label} (${p.risk} risk)\n\nThis will: ${p.will_do}${extra}\n\nProceed?`)) return;
+    const e = await fetch("/api/actions/execute", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: x.type, target: p.target, alert_id: alertId, confirm: true }) });
+    const res = await e.json();
+    box.insertAdjacentHTML("beforeend", `<p class="${e.ok && res.ok ? "okmsg" : "err"}">${esc(e.ok ? res.message : res.detail)}</p>`);
+    refreshActions();
+  } catch (err) { box.insertAdjacentHTML("beforeend", `<p class="err">${esc(err.message)}</p>`); }
+}
+
+async function refreshActions() {
+  try {
+    const log = await api("/api/actions/log?limit=20");
+    if (!log.length) return;
+    const L = { throttle_process: "Throttle process", terminate_process: "Stop process", clean_temp_files: "Clean temp files" };
+    $("#actions-log").innerHTML = `<table><thead><tr><th>Time</th><th>By</th><th>Action</th><th>Result</th></tr></thead><tbody>${
+      log.map((a) => `<tr><td>${new Date(a.timestamp * 1000).toLocaleString()}</td><td>${esc(a.actor)}</td><td>${L[a.action] || esc(a.action)}${a.alert_id ? ` <span class="muted">(alert #${a.alert_id})</span>` : ""}</td>
+        <td class="${a.ok ? "okmsg" : "err"}">${a.ok ? "✓" : "✗"} ${esc(a.message)}</td></tr>`).join("")}</tbody></table>`;
+  } catch (e) {}
+}
+
 async function ack(id) { await api(`/api/alerts/${id}/ack`, { method: "POST" }); refreshAlerts(); }
+
+function startCountdown(b, seconds) {
+  const end = Date.now() + seconds * 1000;
+  b.disabled = true;
+  b.classList.add("running");
+  const tick = () => {
+    const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    b.textContent = left > 0 ? `Stress test: ${left}s left` : "Run stress test";
+    b.style.setProperty("--pct", `${100 * (1 - left / seconds)}%`);
+    if (left > 0) setTimeout(tick, 250); else { b.disabled = false; b.classList.remove("running"); }
+  };
+  tick();
+}
 
 async function init() {
   try {
     const s = await api("/api/system");
     $("#sysinfo").textContent = `${s.hostname} · ${s.os} · ${s.cpu_cores} cores`;
   } catch (e) { $("#sysinfo").textContent = "backend unreachable"; }
+  try {
+    const st = await api("/api/demo/stress/status");
+    if (st.running) startCountdown($("#stress"), st.seconds_left);
+  } catch (e) {}
   try {
     const me = await api("/api/me");
     if (me.auth) { const b = $("#logout"); b.hidden = false; b.title = `Signed in as ${me.user}`;
@@ -189,11 +250,12 @@ async function init() {
   $("#stress").addEventListener("click", async () => {
     const b = $("#stress");
     if (!confirm("Load every CPU core for 45 seconds to demonstrate detection?")) return;
-    try { await api("/api/demo/stress?seconds=45", { method: "POST" }); b.disabled = true; b.textContent = "Stress test running…";
-      setTimeout(() => { b.disabled = false; b.textContent = "Run stress test"; }, 46000);
+    try {
+      const r = await api("/api/demo/stress?seconds=45", { method: "POST" });
+      startCountdown(b, r.seconds);
     } catch (e) { alert("Could not start: " + e.message); }
   });
-  const tick = () => { refreshCurrent(); refreshHistory(); refreshAlerts(); refreshProcesses(); refreshHealth(); refreshIncidents(); };
+  const tick = () => { refreshCurrent(); refreshHistory(); refreshAlerts(); refreshProcesses(); refreshHealth(); refreshIncidents(); refreshActions(); };
   tick(); setInterval(tick, REFRESH_MS);
 }
 init();

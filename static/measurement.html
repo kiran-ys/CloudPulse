@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CloudPulse measurement report</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html2pdf.js@0.10.2/dist/html2pdf.bundle.min.js"></script>
+<style>
+:root{--ink:#1b2333;--muted:#6b7385;--line:#e3e7ee;--accent:#2f6fec;--ok:#1f9d55;--warn:#c77d00;--crit:#d62839}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--ink);background:#f3f5f9}
+.controls{position:sticky;top:0;z-index:5;background:#151b29;color:#e6eaf2;padding:12px 24px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.controls a{color:#9db8ff;text-decoration:none;margin-right:6px}.controls .grp{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.controls label{font-size:12px;color:#9aa4b8}
+.controls button,.controls select,.controls input{background:#222b3d;color:#e6eaf2;border:1px solid #33405c;border-radius:6px;padding:6px 10px;font-size:13px;cursor:pointer}
+.controls button.primary{background:var(--accent);border-color:var(--accent)}
+.controls button.on{outline:2px solid var(--accent)}
+#measure-status{font-size:13px;color:#ffcf70;font-variant-numeric:tabular-nums}
+#page{max-width:960px;margin:20px auto;background:#fff;padding:36px 44px;border-radius:10px;box-shadow:0 2px 12px rgba(0,0,0,.06)}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:17px;margin:28px 0 10px;padding-bottom:4px;border-bottom:2px solid var(--line)}
+.muted{color:var(--muted);font-size:13px}table{border-collapse:collapse;width:100%;font-size:13px;margin-bottom:6px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#f6f8fb;font-weight:600}
+.kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin:14px 0}
+.kpi{border:1px solid var(--line);border-radius:8px;padding:10px 12px}.kpi .v{font-size:22px;font-weight:700}.kpi .l{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.charts{display:grid;grid-template-columns:1fr 1fr;gap:16px}.chart{border:1px solid var(--line);border-radius:8px;padding:10px;break-inside:avoid;page-break-inside:avoid}
+.chart h3{margin:0 0 6px;font-size:13px}.assess{background:#f2f7ff;border-left:4px solid var(--accent);padding:10px 14px;border-radius:4px;font-size:14px;line-height:1.5}
+.sev{font-weight:700;text-transform:uppercase;font-size:11px}.critical{color:var(--crit)}.warning{color:var(--warn)}.good{color:var(--ok)}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+section{break-inside:avoid-page}
+@media print{.controls{display:none}body{background:#fff}#page{box-shadow:none;margin:0;max-width:none;padding:0}}
+@media(max-width:760px){.kpis{grid-template-columns:repeat(2,1fr)}.charts,.two{grid-template-columns:1fr}#page{padding:20px}}
+</style></head>
+<body>
+<div class="controls">
+  <a href="/">← Dashboard</a>
+  <div class="grp"><label>Past window</label>
+    <button data-min="15">15 min</button><button data-min="60" class="on">1 hour</button><button data-min="360">6 hours</button><button data-min="1440">24 hours</button></div>
+  <div class="grp"><label>Custom</label><input type="datetime-local" id="from"><span>→</span><input type="datetime-local" id="to"><button id="custom">Apply</button></div>
+  <div class="grp"><label>Measure now for</label>
+    <select id="measure-min"><option value="1">1 min</option><option value="2">2 min</option><option value="5" selected>5 min</option><option value="10">10 min</option><option value="30">30 min</option></select>
+    <button id="measure">Start measuring</button><span id="measure-status"></span></div>
+  <div class="grp" style="margin-left:auto"><button class="primary" id="pdf">Download PDF</button><button id="print">Print</button></div>
+</div>
+<div id="page"><p class="muted">Loading report…</p></div>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const dt = (t) => new Date(t * 1000).toLocaleString();
+const tm = (t) => new Date(t * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+const dur = (s) => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h} h ${m} min` : m ? `${m} min ${s % 60} s` : `${s} s`; };
+const RES = { cpu: "CPU", memory: "Memory", disk: "Disk", network: "Network (MB/s)", health: "Health score" };
+let charts = [], current = null;
+
+async function api(path) {
+  const r = await fetch(path);
+  if (r.status === 401) { location.href = "/login"; throw new Error("login"); }
+  if (!r.ok) throw new Error((await r.json()).detail || r.status);
+  return r.json();
+}
+
+function assess(r) {
+  const s = r.summary, out = [];
+  if (!r.samples) return "No measurements were recorded in this window. Make sure CloudPulse was running during that time.";
+  const h = s.health?.avg;
+  out.push(h == null ? "" : `Average health score was <b>${h}</b> (lowest ${s.health.min}), rated <b>${h >= 90 ? "excellent" : h >= 75 ? "good" : h >= 50 ? "fair" : "poor"}</b>.`);
+  for (const k of ["cpu", "memory", "disk"]) {
+    const v = s[k]; if (!v) continue;
+    const t = r.thresholds[k], over = r.seconds_above_warning[k] || 0;
+    if (v.max >= t.critical) out.push(`${RES[k]} reached a critical peak of <b>${v.max}%</b> (critical limit ${t.critical}%).`);
+    else if (over > 0) out.push(`${RES[k]} spent <b>${dur(over)}</b> above its warning level of ${t.warning}%.`);
+  }
+  const c = r.alert_counts;
+  out.push(c.critical + c.warning ? `${c.critical} critical and ${c.warning} warning alert(s) were raised${r.incidents.length ? `, grouped into ${r.incidents.length} incident(s)` : ""}.` : "No alerts were raised: the system stayed within its normal limits.");
+  if (r.actions.length) out.push(`${r.actions.length} self-healing action(s) were taken.`);
+  return out.filter(Boolean).join(" ");
+}
+
+function render(r) {
+  current = r;
+  charts.forEach((c) => c.destroy()); charts = [];
+  const d = r.device, s = r.summary;
+  const statRow = (k, unit = "%") => s[k] ? `<tr><td>${RES[k]}</td><td>${s[k].min}${unit}</td><td>${s[k].avg}${unit}</td><td>${s[k].max}${unit}</td><td>${s[k].p95}${unit}</td>
+      <td>${r.seconds_above_warning[k] != null ? dur(r.seconds_above_warning[k]) : "–"}</td></tr>` : "";
+  $("#page").innerHTML = `
+  <header><h1>CloudPulse measurement report</h1>
+   <div class="muted">${esc(d.hostname)} · ${dt(r.start)} → ${dt(r.end)} (${dur(r.duration_seconds)}) · ${r.samples} samples · generated ${dt(r.generated)}</div></header>
+
+  <div class="kpis">
+   ${["cpu", "memory", "disk"].map((k) => `<div class="kpi"><div class="l">${RES[k]} avg / peak</div><div class="v">${s[k] ? `${s[k].avg}%` : "–"}</div><div class="muted">peak ${s[k]?.max ?? "–"}%</div></div>`).join("")}
+   <div class="kpi"><div class="l">Health avg</div><div class="v ${s.health?.avg >= 75 ? "good" : s.health?.avg >= 50 ? "warning" : "critical"}">${s.health?.avg ?? "–"}</div><div class="muted">lowest ${s.health?.min ?? "–"}</div></div>
+   <div class="kpi"><div class="l">Alerts</div><div class="v">${r.alert_counts.critical + r.alert_counts.warning}</div><div class="muted">${r.alert_counts.critical} critical · ${r.alert_counts.warning} warning</div></div>
+  </div>
+
+  <section><h2>Assessment</h2><div class="assess">${assess(r)}</div></section>
+
+  <section><h2>Graphs</h2><div class="charts">
+   <div class="chart"><h3>CPU & memory (%)</h3><canvas id="c1"></canvas></div>
+   <div class="chart"><h3>Disk usage (%)</h3><canvas id="c2"></canvas></div>
+   <div class="chart"><h3>Network (MB/s)</h3><canvas id="c3"></canvas></div>
+   <div class="chart"><h3>Health score (0–100)</h3><canvas id="c4"></canvas></div></div></section>
+
+  <section><h2>Statistics</h2><table><tr><th>Resource</th><th>Min</th><th>Average</th><th>Max</th><th>95th percentile</th><th>Time above warning</th></tr>
+   ${statRow("cpu")}${statRow("memory")}${statRow("disk")}${statRow("network", " MB/s")}${s.health ? `<tr><td>Health score</td><td>${s.health.min}</td><td>${s.health.avg}</td><td>${s.health.max}</td><td>${s.health.p95}</td><td>–</td></tr>` : ""}</table>
+   <p class="muted">Thresholds: CPU ${r.thresholds.cpu.warning}/${r.thresholds.cpu.critical}%, memory ${r.thresholds.memory.warning}/${r.thresholds.memory.critical}%, disk ${r.thresholds.disk.warning}/${r.thresholds.disk.critical}% (warning/critical).</p></section>
+
+  <section><h2>Device information</h2><div class="two">
+   <table>
+    <tr><th colspan="2">System</th></tr>
+    <tr><td>Hostname</td><td>${esc(d.hostname)}</td></tr><tr><td>Operating system</td><td>${esc(d.os)}</td></tr>
+    <tr><td>Architecture</td><td>${esc(d.architecture)}</td></tr><tr><td>Booted</td><td>${dt(d.boot_time)} (up ${dur(d.uptime_seconds)})</td></tr>
+    <tr><td>Running processes</td><td>${d.process_count}</td></tr><tr><td>Python</td><td>${esc(d.python)}</td></tr>
+    ${d.battery ? `<tr><td>Battery</td><td>${d.battery.percent}% ${d.battery.plugged_in ? "(plugged in)" : "(on battery)"}</td></tr>` : ""}
+   </table>
+   <table>
+    <tr><th colspan="2">Hardware</th></tr>
+    <tr><td>CPU model</td><td>${esc(d.cpu_model)}</td></tr>
+    <tr><td>Cores</td><td>${d.cpu_physical_cores ?? "?"} physical · ${d.cpu_logical_cores} logical</td></tr>
+    ${d.cpu_max_mhz ? `<tr><td>Max frequency</td><td>${d.cpu_max_mhz} MHz</td></tr>` : ""}
+    <tr><td>Memory (RAM)</td><td>${d.ram_total_gb} GB</td></tr><tr><td>Swap</td><td>${d.swap_total_gb} GB</td></tr>
+   </table></div>
+   <table><tr><th>Disk</th><th>File system</th><th>Size</th><th>Used</th><th>Free</th><th>Use</th></tr>
+    ${d.disks.map((x) => `<tr><td>${esc(x.mount)}</td><td>${esc(x.fstype)}</td><td>${x.total_gb} GB</td><td>${x.used_gb} GB</td><td>${x.free_gb} GB</td><td>${x.percent}%</td></tr>`).join("")}</table>
+   <table><tr><th>Network interface</th><th>IPv4</th><th>Link speed</th><th>MTU</th></tr>
+    ${d.network_interfaces.map((n) => `<tr><td>${esc(n.name)}</td><td>${esc(n.ipv4.join(", ") || "–")}</td><td>${n.speed_mbps ? n.speed_mbps + " Mb/s" : "–"}</td><td>${n.mtu}</td></tr>`).join("")}</table></section>
+
+  <section><h2>Alerts (${r.alerts.length})</h2>${r.alerts.length ? `<table><tr><th>Time</th><th>Severity</th><th>Alert</th><th>Root cause</th></tr>
+   ${r.alerts.map((a) => `<tr><td>${tm(a.timestamp)}</td><td class="sev ${a.severity}">${a.severity}<br><span class="muted">${a.kind}</span></td><td><b>${esc(a.title)}</b><br><span class="muted">${esc(a.why)}</span></td><td>${esc(a.root_cause || "–")}</td></tr>`).join("")}</table>` : '<p class="muted">No alerts in this window.</p>'}</section>
+
+  <section><h2>Incidents (${r.incidents.length})</h2>${r.incidents.length ? `<table><tr><th>#</th><th>Incident</th><th>Severity</th><th>Start</th><th>Duration</th><th>Status</th></tr>
+   ${r.incidents.map((i) => `<tr><td>${i.id}</td><td>${esc(i.title)}</td><td class="sev ${i.severity}">${i.severity}</td><td>${dt(i.start)}</td><td>${dur((i.end || Date.now() / 1000) - i.start)}</td><td>${i.status}</td></tr>`).join("")}</table>` : '<p class="muted">No incidents in this window.</p>'}</section>
+
+  <section><h2>Self-healing actions (${r.actions.length})</h2>${r.actions.length ? `<table><tr><th>Time</th><th>By</th><th>Action</th><th>Result</th></tr>
+   ${r.actions.map((a) => `<tr><td>${tm(a.timestamp)}</td><td>${esc(a.actor)}</td><td>${esc(a.action)}</td><td>${a.ok ? "✓" : "✗"} ${esc(a.message)}</td></tr>`).join("")}</table>` : '<p class="muted">No actions taken in this window.</p>'}</section>
+  <p class="muted" style="margin-top:28px">Generated by CloudPulse · github.com/kiran-ys/CloudPulse</p>`;
+
+  const labels = r.series.map((p) => tm(p.timestamp));
+  const opts = (max) => ({ animation: false, responsive: true, plugins: { legend: { labels: { boxWidth: 12 } } },
+    elements: { point: { radius: 0 }, line: { tension: 0.25, borderWidth: 1.6 } },
+    scales: { x: { ticks: { maxTicksLimit: 6 } }, y: { beginAtZero: true, ...(max ? { max } : {}) } } });
+  const line = (label, key, color, fill = true) => ({ label, data: r.series.map((p) => p[key]), borderColor: color, backgroundColor: color + "22", fill, spanGaps: true });
+  const hline = (v, label, color) => ({ label, data: labels.map(() => v), borderColor: color, borderDash: [5, 4], borderWidth: 1, fill: false, pointRadius: 0 });
+  charts.push(new Chart($("#c1"), { type: "line", data: { labels, datasets: [line("CPU", "cpu", "#2f6fec"), line("Memory", "memory", "#8b5cf6"), hline(r.thresholds.cpu.critical, "CPU critical", "#d62839")] }, options: opts(100) }));
+  charts.push(new Chart($("#c2"), { type: "line", data: { labels, datasets: [line("Disk", "disk", "#e8743b"), hline(r.thresholds.disk.warning, "Disk warning", "#c77d00")] }, options: opts(100) }));
+  charts.push(new Chart($("#c3"), { type: "line", data: { labels, datasets: [line("Upload", "net_up_mbps", "#1f9d55"), line("Download", "net_down_mbps", "#c77d00")] }, options: opts() }));
+  charts.push(new Chart($("#c4"), { type: "line", data: { labels, datasets: [line("Health", "health", "#1f9d55")] }, options: opts(100) }));
+}
+
+async function load(q) {
+  $("#page").innerHTML = '<p class="muted">Loading report…</p>';
+  try { render(await api(`/api/report?${q}`)); history.replaceState(null, "", `/report?${q}`); }
+  catch (e) { $("#page").innerHTML = `<p>Could not build the report: ${esc(e.message)}</p>`; }
+}
+
+document.querySelectorAll("[data-min]").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll("[data-min]").forEach((x) => x.classList.remove("on")); b.classList.add("on");
+  load(`minutes=${b.dataset.min}`);
+}));
+$("#custom").addEventListener("click", () => {
+  const f = Date.parse($("#from").value) / 1000, t = Date.parse($("#to").value) / 1000;
+  if (!f || !t || t <= f) return alert("Pick a start and an end time (end after start).");
+  load(`start=${f}&end=${t}`);
+});
+let measuring = null;
+$("#measure").addEventListener("click", () => {
+  if (measuring) { clearInterval(measuring); measuring = null; $("#measure").textContent = "Start measuring"; $("#measure-status").textContent = ""; return; }
+  const mins = +$("#measure-min").value, start = Date.now() / 1000, end = start + mins * 60;
+  $("#measure").textContent = "Cancel";
+  measuring = setInterval(() => {
+    const left = Math.max(0, Math.round(end - Date.now() / 1000));
+    $("#measure-status").textContent = `Measuring… ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")} left`;
+    if (left <= 0) { clearInterval(measuring); measuring = null; $("#measure").textContent = "Start measuring";
+      $("#measure-status").textContent = "Done ✓"; load(`start=${start}&end=${end}`); }
+  }, 250);
+});
+$("#print").addEventListener("click", () => window.print());
+$("#pdf").addEventListener("click", async () => {
+  if (!current) return;
+  const b = $("#pdf"); b.disabled = true; b.textContent = "Creating PDF…";
+  const name = `cloudpulse-report-${new Date(current.start * 1000).toISOString().slice(0, 16).replace(/[:T]/g, "-")}.pdf`;
+  try {
+    await html2pdf().set({ margin: [10, 8, 12, 8], filename: name, image: { type: "jpeg", quality: 0.95 },
+      html2canvas: { scale: 2, useCORS: true }, jsPDF: { unit: "mm", format: "a4", orientation: "portrait" },
+      pagebreak: { mode: ["css", "legacy"], avoid: [".chart", "tr", ".kpi", ".assess"] } }).from($("#page")).save();
+  } catch (e) { alert("PDF failed, use Print → Save as PDF instead. " + e.message); }
+  b.disabled = false; b.textContent = "Download PDF";
+});
+
+const q = location.search.slice(1) || "minutes=60";
+const qm = new URLSearchParams(q).get("minutes");
+document.querySelectorAll("[data-min]").forEach((x) => x.classList.toggle("on", x.dataset.min === qm));
+load(q);
+</script></body></html>

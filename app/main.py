@@ -18,8 +18,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .alerts import AlertManager, build_alert
-from . import auth
+from . import auth, remediation
 from .anomaly import RESOURCES, Anomaly, AnomalyDetector, value_of
+from .device import device_info
+from .report import build_measurement_report
 from .correlation import ProcessHistory, analyze
 from .forecast import Forecaster
 from .health import health_score
@@ -78,6 +80,19 @@ class Monitor:
             out["disk"] = f
         return out
 
+    def auto_heal(self, alert: dict) -> None:
+        """Opt-in automatic remediation: only throttles (reversible, non-destructive) on critical CPU."""
+        if alert["resource"] != "cpu" or alert["severity"] != "critical" or alert["kind"] == "forecast":
+            return
+        for s in remediation.suggestions(alert):
+            if s["type"] != "throttle_process":
+                continue
+            try:
+                res = remediation.execute(s["type"], s["target"])
+                self.db.log_action("auto-heal", s["type"], s["target"], res["ok"], res["message"], alert["id"])
+            except remediation.ActionError as e:
+                self.db.log_action("auto-heal", s["type"], s["target"], False, str(e), alert["id"])
+
     def ingest(self, metric: dict) -> list[dict]:
         now = metric["timestamp"]
         history = self.db.recent_metrics(limit=settings.history_window)
@@ -106,6 +121,8 @@ class Monitor:
             alert["incident_id"] = None if anomaly.kind == "forecast" else self.incidents.on_alert(alert)
             alert["id"] = self.db.insert_alert(alert)
             new_alerts.append(alert)
+            if settings.auto_heal:
+                self.auto_heal(alert)
             log.warning("ALERT %s", alert["title"])
 
         recent = self.db.list_alerts(since=now - 900, limit=200)
@@ -322,6 +339,13 @@ _STRESS = {"proc": None, "until": 0.0}
 ROOT = Path(__file__).resolve().parent.parent
 
 
+@app.get("/api/demo/stress/status")
+def demo_stress_status():
+    p = _STRESS["proc"]
+    running = p is not None and p.poll() is None
+    return {"running": running, "seconds_left": max(0, int(_STRESS["until"] - time.time())) if running else 0}
+
+
 @app.post("/api/demo/stress")
 def demo_stress(seconds: int = Query(45, ge=5, le=120)):
     if not settings.allow_stress:
@@ -332,3 +356,83 @@ def demo_stress(seconds: int = Query(45, ge=5, le=120)):
     _STRESS["proc"] = subprocess.Popen([sys.executable, "-m", "app.stress", str(seconds)], cwd=ROOT)
     _STRESS["until"] = time.time() + seconds
     return {"started": True, "seconds": seconds, "pid": _STRESS["proc"].pid}
+
+
+# ---------------- Self-healing actions ----------------
+
+class ActionIn(BaseModel):
+    action: str = Field(pattern="^(throttle_process|terminate_process|clean_temp_files)$")
+    target: dict = Field(default_factory=dict)
+    alert_id: int | None = None
+    confirm: bool = False
+
+
+def _actor(request: Request) -> str:
+    return auth.verify_token(request.cookies.get(auth.COOKIE)) or ("local" if not auth.auth_enabled() else "agent")
+
+
+def _require_actions():
+    if not settings.allow_actions:
+        raise HTTPException(403, "Self-healing actions are disabled on this server (CLOUDPULSE_ALLOW_ACTIONS=0)")
+
+
+@app.get("/api/alerts/{alert_id}/actions")
+def alert_actions(alert_id: int):
+    alert = app.state.db.get_alert(alert_id)
+    if not alert:
+        raise HTTPException(404, "Alert not found")
+    return {"enabled": settings.allow_actions, "auto_heal": settings.auto_heal,
+            "actions": remediation.suggestions(alert) if settings.allow_actions else []}
+
+
+@app.post("/api/actions/preview")
+def action_preview(body: ActionIn):
+    _require_actions()
+    try:
+        return remediation.preview(body.action, body.target)
+    except remediation.ActionError as e:
+        raise HTTPException(409, str(e))
+
+
+@app.post("/api/actions/execute")
+def action_execute(body: ActionIn, request: Request):
+    _require_actions()
+    if not body.confirm:
+        raise HTTPException(400, "Set confirm=true after reviewing the preview")
+    actor = _actor(request)
+    try:
+        res = remediation.execute(body.action, body.target)
+    except remediation.ActionError as e:
+        app.state.db.log_action(actor, body.action, body.target, False, str(e), body.alert_id)
+        raise HTTPException(409, str(e))
+    log_id = app.state.db.log_action(actor, body.action, body.target, res["ok"], res["message"], body.alert_id)
+    return {**res, "log_id": log_id}
+
+
+@app.get("/api/actions/log")
+def action_log(limit: int = Query(50, gt=0, le=500)):
+    return app.state.db.list_actions(limit)
+
+
+# ---------------- Measurement reports ----------------
+
+@app.get("/api/device")
+def device():
+    return device_info()
+
+
+@app.get("/api/report")
+def measurement_report(minutes: float | None = Query(None, gt=0, le=7 * 24 * 60),
+                       start: float | None = None, end: float | None = None):
+    now = time.time()
+    if start is None:
+        start = now - (minutes or 60) * 60
+    end = min(end or now, now)
+    if end <= start:
+        raise HTTPException(422, "end must be after start")
+    return build_measurement_report(app.state.db, start, end, device_info(), settings.thresholds)
+
+
+@app.get("/report", include_in_schema=False)
+def measurement_report_page():
+    return FileResponse(STATIC / "measurement.html")

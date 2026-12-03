@@ -64,3 +64,12 @@ section.panel{margin-bottom:18px}
 .incident .t{font-weight:600}.incident .actions{display:flex;gap:6px}
 .incident .actions a{font-size:12px;color:var(--accent);text-decoration:none;border:1px solid var(--line);padding:4px 10px;border-radius:6px}
 .status-open{color:var(--crit);font-size:11px;font-weight:700;text-transform:uppercase}.status-resolved{color:var(--ok);font-size:11px;font-weight:700;text-transform:uppercase}
+
+/* ---- self-healing + countdown ---- */
+.heal{margin:10px 0}.fixes{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+button.fix{background:transparent;border:1px solid var(--accent);color:var(--text)}
+button.fix small{color:var(--muted);margin-left:6px}
+button.fix.risk-high{border-color:var(--crit)}button.fix.risk-medium{border-color:var(--warn)}
+.okmsg{color:var(--ok)}.err{color:var(--crit)}
+#stress.running{background:linear-gradient(90deg,rgba(245,166,35,.35) var(--pct,0%),transparent var(--pct,0%));opacity:1;font-variant-numeric:tabular-nums;min-width:170px}
+#report-link{color:#fff;background:var(--accent);text-decoration:none;padding:5px 12px;border-radius:6px;font-size:13px}

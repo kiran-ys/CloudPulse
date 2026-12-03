@@ -15,7 +15,9 @@ everything on a live Chart.js dashboard.
 | **Health score (0-100)** | One number for the whole system with an explained breakdown: resource pressure, unacknowledged alerts and forecast risk, e.g. "-14 memory pressure (76%)". Graded Excellent / Good / Fair / Poor / Critical and tracked over time. |
 | **Root-cause correlation** | When an alert fires, it uses Pearson correlation to find resources that moved together, and compares process snapshots to find processes that started or grew just before it, e.g. "'node' (PID 812) started 40 s before the alert". |
 | **Incident timeline and reports** | Groups related alerts into incidents that resolve after 5 quiet minutes. Each incident has a one-click report (impact, root cause, timeline, actions) that can be saved as PDF or downloaded as Markdown. |
-| **Live demo button** | "Run stress test" loads every CPU core for 45 s, so detection, root cause and incidents can be shown live. |
+| **Self-healing actions** | Each alert offers a "Fix it" action: *throttle* the runaway process (lower its priority), *stop* it, or *clean old temp files* for disk alerts. Every action shows a dry-run preview and needs confirmation. Protected system and CloudPulse processes are never touched, a PID-reuse check stops it acting on the wrong process, and every action is written to an audit log. Optional auto-heal (`CLOUDPULSE_AUTO_HEAL=1`) only ever throttles. |
+| **Measurement reports (PDF)** | Choose a past window (15 min / 1 h / 6 h / 24 h / custom), or measure the next 1–30 minutes with a countdown. The report has graphs, min/avg/max/p95 statistics, time above warning, full device details (CPU model, cores, RAM, disks, network interfaces, battery), alerts with root causes, incidents and actions. It downloads as a PDF. |
+| **Live demo button** | "Run stress test" loads every CPU core for 45 s, with a live countdown, so detection, root cause and incidents can be shown live. |
 
 ## Architecture
 
@@ -42,6 +44,9 @@ everything on a live Chart.js dashboard.
 | `app/health.py` | Health score with breakdown |
 | `app/correlation.py` | Pearson correlation and process-change analysis for root cause |
 | `app/incidents.py` | Incident grouping, resolution and report generation |
+| `app/remediation.py` | Self-healing actions: preview, safety checks, execute |
+| `app/device.py` | Complete device information |
+| `app/report.py` | Measurement report statistics and chart series |
 | `app/main.py` | FastAPI app, background collection loop, REST endpoints |
 | `static/` | Dashboard |
 | `agent.py` | Optional agent that pushes metrics from another machine |
@@ -216,11 +221,19 @@ Note: the server stores every sample in one time series, so use one data source 
 | GET | `/api/incidents/{id}/report.md` | Incident report as Markdown |
 | GET | `/incidents/{id}/report` | Printable report page (Save as PDF) |
 | POST | `/api/demo/stress?seconds=45` | Start a CPU stress test for demos |
+| GET | `/api/demo/stress/status` | Seconds left in a running stress test |
+| GET | `/api/alerts/{id}/actions` | Self-healing actions that fit an alert |
+| POST | `/api/actions/preview` | Dry run: what an action would do |
+| POST | `/api/actions/execute` | Run an action (`confirm: true` required); written to the audit log |
+| GET | `/api/actions/log` | Self-healing audit log |
+| GET | `/api/device` | Complete device information |
+| GET | `/api/report?minutes=60` or `?start=&end=` | Measurement report data |
+| GET | `/report` | Measurement report page (PDF download) |
 
 ## Configuration (environment variables; see `.env.example`)
 `CLOUDPULSE_USER`, `CLOUDPULSE_PASSWORD`, `CLOUDPULSE_SECRET`, `CLOUDPULSE_AGENT_KEY`, `CLOUDPULSE_SESSION_HOURS` (12), `DOMAIN`,
 `CLOUDPULSE_INTERVAL` (5 s), `CLOUDPULSE_WINDOW` (60), `CLOUDPULSE_ZSCORE` (3), `CLOUDPULSE_MIN_DELTA` (20),
-`CLOUDPULSE_COOLDOWN` (60 s), `CLOUDPULSE_ALLOW_STRESS` (1; set 0 to disable the stress-test button), `PORT` (8080), `CLOUDPULSE_RETENTION_H` (24), `CLOUDPULSE_DB`, `CLOUDPULSE_DISK_PATH`,
+`CLOUDPULSE_COOLDOWN` (60 s), `CLOUDPULSE_ALLOW_STRESS` (1; set 0 to disable the stress-test button), `CLOUDPULSE_ALLOW_ACTIONS` (1), `CLOUDPULSE_AUTO_HEAL` (0), `CLOUDPULSE_CLEAN_DIRS` (system temp folder), `CLOUDPULSE_CLEAN_AGE_DAYS` (7), `PORT` (8080), `CLOUDPULSE_RETENTION_H` (24), `CLOUDPULSE_DB`, `CLOUDPULSE_DISK_PATH`,
 `CPU_WARN`/`CPU_CRIT`, `MEM_WARN`/`MEM_CRIT`, `DISK_WARN`/`DISK_CRIT`, `NET_WARN`/`NET_CRIT` (MB/s).
 
 ## Development phases (how this project was built)
@@ -231,7 +244,7 @@ Note: the server stores every sample in one time series, so use one data source 
 5. **Anomaly detection**: `anomaly.py` (thresholds and z-score baseline).
 6. **Explainable alerts**: `alerts.py` (what, why, severity, impact, actions, top processes).
 7. **Dashboard**: `static/` (cards, 3 charts, process table, filterable and expandable alerts, acknowledge button).
-8. **Integration testing**: `tests/` (26 tests: end-to-end CPU scenario, authentication, forecasting, health score, root cause, incidents).
+8. **Integration testing**: `tests/` (34 tests: end-to-end CPU scenario, authentication, forecasting, health score, root cause, incidents, self-healing, reports).
 9. **Docker**: `Dockerfile`, `docker-compose.yml`, `docker-compose.prod.yml` (Caddy HTTPS proxy).
 10. **Deployment and docs**: `deploy/setup-vm.sh`, GitHub Actions CI/CD, this README.
 
