@@ -60,3 +60,11 @@ def test_cooldown():
     an = d.detect(sample(cpu=99), [])[0]
     m = AlertManager(60)
     assert m.should_emit(an, 1000) and not m.should_emit(an, 1030) and m.should_emit(an, 1061)
+
+
+def test_disk_percent_counts_whole_disk():
+    """Regression: APFS '/' shares its disk with the Data volume; percent must be (total - free) / total."""
+    import psutil
+    m = MetricsCollector().collect()
+    u = psutil.disk_usage("/")
+    assert abs(m["disk"] - 100 * (u.total - u.free) / u.total) < 1.0

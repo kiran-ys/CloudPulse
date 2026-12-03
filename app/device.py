@@ -45,8 +45,10 @@ def device_info() -> dict:
             u = psutil.disk_usage(part.mountpoint)
         except OSError:
             continue
+        used = u.total - u.free   # whole-disk usage (see collector.py: APFS volumes share space)
         disks.append({"mount": part.mountpoint, "fstype": part.fstype, "total_gb": _gb(u.total),
-                      "used_gb": _gb(u.used), "free_gb": _gb(u.free), "percent": u.percent})
+                      "used_gb": _gb(used), "free_gb": _gb(u.free),
+                      "percent": round(100 * used / u.total, 1) if u.total else 0.0})
     nets = []
     stats = psutil.net_if_stats()
     for name, addrs in psutil.net_if_addrs().items():
