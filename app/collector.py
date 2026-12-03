@@ -45,7 +45,7 @@ class MetricsCollector:
         }
 
 
-def top_processes(sort_by: str = "cpu", limit: int = 5) -> list[dict]:
+def top_processes(sort_by: str = "cpu", limit: int | None = 5) -> list[dict]:
     """Return the heaviest processes, used to explain CPU/memory alerts."""
     # psutil measures per-process CPU between two calls, so take a short sample window first.
     plist = []
@@ -61,7 +61,7 @@ def top_processes(sort_by: str = "cpu", limit: int = 5) -> list[dict]:
         try:
             with p.oneshot():
                 info = {"pid": p.pid, "name": p.name(), "cpu_percent": p.cpu_percent(None),
-                        "memory_percent": p.memory_percent()}
+                        "memory_percent": p.memory_percent(), "create_time": p.create_time()}
                 try:
                     info["username"] = p.username()
                 except psutil.AccessDenied:
@@ -72,11 +72,13 @@ def top_processes(sort_by: str = "cpu", limit: int = 5) -> list[dict]:
                 "user": info.get("username") or "?",
                 "cpu": round(info["cpu_percent"] or 0, 1),
                 "memory": round(info["memory_percent"] or 0, 1),
+                "create_time": info.get("create_time"),
             })
         except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
             continue
     key = "memory" if sort_by == "memory" else "cpu"
-    return sorted(procs, key=lambda x: x[key], reverse=True)[:limit]
+    ranked = sorted(procs, key=lambda x: x[key], reverse=True)
+    return ranked if limit is None else ranked[:limit]
 
 
 def system_info() -> dict:

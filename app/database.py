@@ -29,7 +29,22 @@ CREATE TABLE IF NOT EXISTS alerts (
     acknowledged INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_alerts_ts ON alerts(timestamp);
+CREATE TABLE IF NOT EXISTS incidents (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    start REAL NOT NULL,
+    end REAL,
+    last_alert REAL NOT NULL,
+    severity TEXT NOT NULL,
+    resources TEXT NOT NULL,
+    alert_count INTEGER NOT NULL DEFAULT 0,
+    title TEXT,
+    status TEXT NOT NULL DEFAULT 'open'
+);
+CREATE INDEX IF NOT EXISTS idx_incidents_start ON incidents(start);
 """
+
+# Columns added after v1; added to existing databases on startup.
+MIGRATIONS = {"alerts": {"root_cause": "TEXT", "incident_id": "INTEGER"}}
 
 
 class Database:
@@ -41,6 +56,12 @@ class Database:
         self._conn = sqlite3.connect(path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(SCHEMA)
+        for table, cols in MIGRATIONS.items():
+            have = {r[1] for r in self._conn.execute(f"PRAGMA table_info({table})")}
+            for col, typ in cols.items():
+                if col not in have:
+                    self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+        self._conn.commit()
 
     @contextmanager
     def _cursor(self):
@@ -81,15 +102,18 @@ class Database:
     def insert_alert(self, a: dict) -> int:
         with self._cursor() as c:
             c.execute(
-                "INSERT INTO alerts (timestamp,resource,severity,kind,value,title,explanation,recommendations,processes)"
-                " VALUES (?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO alerts (timestamp,resource,severity,kind,value,title,explanation,recommendations,processes,"
+                "root_cause,incident_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (a["timestamp"], a["resource"], a["severity"], a["kind"], a["value"], a["title"],
-                 json.dumps(a["explanation"]), json.dumps(a["recommendations"]), json.dumps(a.get("processes", []))),
+                 json.dumps(a["explanation"]), json.dumps(a["recommendations"]), json.dumps(a.get("processes", [])),
+                 json.dumps(a.get("root_cause")), a.get("incident_id")),
             )
             return c.lastrowid
 
-    def list_alerts(self, severity=None, resource=None, limit=100, since=None) -> list[dict]:
+    def list_alerts(self, severity=None, resource=None, limit=100, since=None, incident_id=None) -> list[dict]:
         q, args = "SELECT * FROM alerts WHERE 1=1", []
+        if incident_id is not None:
+            q += " AND incident_id=?"; args.append(incident_id)
         if severity:
             q += " AND severity=?"; args.append(severity)
         if resource:
@@ -103,7 +127,7 @@ class Database:
         out = []
         for r in rows:
             d = dict(r)
-            for k in ("explanation", "recommendations", "processes"):
+            for k in ("explanation", "recommendations", "processes", "root_cause"):
                 d[k] = json.loads(d[k] or "null")
             d["acknowledged"] = bool(d["acknowledged"])
             out.append(d)
@@ -119,8 +143,49 @@ class Database:
             c.execute("SELECT severity, COUNT(*) n FROM alerts WHERE timestamp>=? GROUP BY severity", (since,))
             return {r["severity"]: r["n"] for r in c.fetchall()}
 
+    def metrics_between(self, start: float, end: float, limit: int = 2000) -> list[dict]:
+        rows = self.recent_metrics(limit=limit, since=start)
+        return [r for r in rows if r["timestamp"] <= end]
+
+    # ---- incidents ----
+    def _incident_row(self, r) -> dict:
+        d = dict(r)
+        d["resources"] = json.loads(d["resources"])
+        return d
+
+    def open_incident(self) -> dict | None:
+        with self._cursor() as c:
+            c.execute("SELECT * FROM incidents WHERE status='open' ORDER BY start DESC LIMIT 1")
+            r = c.fetchone()
+        return self._incident_row(r) if r else None
+
+    def create_incident(self, ts: float, severity: str, resources: list[str], title: str) -> int:
+        with self._cursor() as c:
+            c.execute("INSERT INTO incidents (start,last_alert,severity,resources,alert_count,title) VALUES (?,?,?,?,1,?)",
+                      (ts, ts, severity, json.dumps(resources), title))
+            return c.lastrowid
+
+    def update_incident(self, inc_id: int, **fields) -> None:
+        if "resources" in fields:
+            fields["resources"] = json.dumps(fields["resources"])
+        sets = ",".join(f"{k}=?" for k in fields)
+        with self._cursor() as c:
+            c.execute(f"UPDATE incidents SET {sets} WHERE id=?", (*fields.values(), inc_id))
+
+    def get_incident(self, inc_id: int) -> dict | None:
+        with self._cursor() as c:
+            c.execute("SELECT * FROM incidents WHERE id=?", (inc_id,))
+            r = c.fetchone()
+        return self._incident_row(r) if r else None
+
+    def list_incidents(self, limit: int = 50, since: float | None = None) -> list[dict]:
+        with self._cursor() as c:
+            c.execute("SELECT * FROM incidents WHERE start>=? ORDER BY start DESC LIMIT ?", (since or 0, limit))
+            return [self._incident_row(r) for r in c.fetchall()]
+
     def purge_older_than(self, hours: float) -> None:
         cutoff = time.time() - hours * 3600
         with self._cursor() as c:
             c.execute("DELETE FROM metrics WHERE timestamp<?", (cutoff,))
             c.execute("DELETE FROM alerts WHERE timestamp<?", (cutoff,))
+            c.execute("DELETE FROM incidents WHERE status='resolved' AND end<?", (cutoff,))

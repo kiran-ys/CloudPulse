@@ -50,7 +50,15 @@ def build_alert(a: Anomaly, metric: dict) -> dict:
     label = LABELS[a.resource]
     value_s = _fmt(a.resource, a.value)
 
-    if a.kind == "threshold":
+    if a.kind == "forecast":
+        from .forecast import human_eta
+        eta = human_eta(a.eta_seconds)
+        title = f"Forecast: {label} will reach {_fmt(a.resource, a.threshold)} in ~{eta}"
+        why = (f"{label} is {value_s} now but has been rising steadily at {a.slope_per_hour:+.2f}{UNITS[a.resource]} per hour "
+               f"(trend fit R\u00b2 = {a.r2:.2f}, so {round(a.r2 * 100)}% of the change follows a straight line). "
+               f"At this rate it crosses the critical threshold of {_fmt(a.resource, a.threshold)} in about {eta}. "
+               f"This is an early warning: nothing has failed yet.")
+    elif a.kind == "threshold":
         title = f"{a.severity.title()}: {label} at {value_s}"
         why = (f"{label} reached {value_s}, which is above the configured "
                f"{a.severity} threshold of {_fmt(a.resource, a.threshold)}.")
@@ -69,6 +77,8 @@ def build_alert(a: Anomaly, metric: dict) -> dict:
     }[a.resource]
 
     severity_text = {
+        "warning": "Early warning - predicted, not yet happening. Act now to prevent it.",
+    } if a.kind == "forecast" else {
         "critical": "Critical - needs immediate attention; service degradation is likely or already happening.",
         "warning": "Warning - not failing yet, but should be investigated before it becomes critical.",
     }[a.severity]
@@ -81,6 +91,8 @@ def build_alert(a: Anomaly, metric: dict) -> dict:
             processes = []
 
     recs = list(RECOMMENDATIONS[a.resource])
+    if a.kind == "forecast":
+        recs.insert(0, "Act before the predicted time: find what is growing (trend chart, top processes) and stop or scale it.")
     if processes:
         p = processes[0]
         recs.insert(0, f"Top consumer: '{p['name']}' (PID {p['pid']}) using "
@@ -106,16 +118,19 @@ def build_alert(a: Anomaly, metric: dict) -> dict:
 
 
 class AlertManager:
-    """Applies cooldown so a sustained problem doesn't flood the alert history."""
+    """Applies cooldown so a sustained problem doesn't flood the alert history.
+    Forecasts change slowly, so they use a longer cooldown."""
 
-    def __init__(self, cooldown: float):
+    def __init__(self, cooldown: float, forecast_cooldown: float = 1800):
         self.cooldown = cooldown
+        self.forecast_cooldown = forecast_cooldown
         self._last: dict[tuple, float] = {}
 
     def should_emit(self, a: Anomaly, now: float | None = None) -> bool:
         now = now or time.time()
-        key = (a.resource, a.severity)
-        if now - self._last.get(key, 0) < self.cooldown:
+        key = (a.resource, a.severity, a.kind == "forecast")
+        wait = self.forecast_cooldown if a.kind == "forecast" else self.cooldown
+        if now - self._last.get(key, 0) < wait:
             return False
         self._last[key] = now
         return True

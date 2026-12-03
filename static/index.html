@@ -11,6 +11,7 @@
   <div class="brand"><span class="pulse"></span>CloudPulse</div>
   <div id="sysinfo" class="muted">loading…</div>
   <div id="overall" class="badge normal">—</div>
+  <button id="stress" title="Load every CPU core for 45 s to demonstrate detection, root cause and incidents">Run stress test</button>
   <button id="logout" hidden>Log out</button>
 </header>
 <main>
@@ -22,12 +23,33 @@
     <div class="card"><h3>Uptime</h3><div class="big" id="v-uptime">–</div><div class="muted" id="s-alerts"></div></div>
   </section>
 
+  <section class="grid-feature">
+    <div class="panel health-panel">
+      <h2>System health score</h2>
+      <div class="health-wrap">
+        <svg viewBox="0 0 120 120" class="gauge"><circle cx="60" cy="60" r="50" class="g-bg"/><circle cx="60" cy="60" r="50" class="g-fg" id="g-arc"/>
+          <text x="60" y="58" text-anchor="middle" id="g-score">–</text><text x="60" y="78" text-anchor="middle" id="g-grade"></text></svg>
+        <ul id="h-breakdown" class="breakdown"><li class="muted">Calculating…</li></ul>
+      </div>
+      <canvas id="chart-health" height="70"></canvas>
+    </div>
+    <div class="panel">
+      <h2>Predictive forecast <span class="muted">trend of the last 30 min (disk: 3 h)</span></h2>
+      <div id="forecast" class="forecast"><p class="muted">Collecting enough history to forecast (about 2 minutes)…</p></div>
+    </div>
+  </section>
+
   <section class="grid2">
-    <div class="panel"><h2>CPU & Memory (%)</h2><canvas id="chart-usage"></canvas></div>
+    <div class="panel"><h2>CPU & Memory (%) <span class="muted">dashed = forecast</span></h2><canvas id="chart-usage"></canvas></div>
     <div class="panel"><h2>Network (MB/s)</h2><canvas id="chart-net"></canvas></div>
     <div class="panel"><h2>Disk usage (%)</h2><canvas id="chart-disk"></canvas></div>
     <div class="panel"><h2>Top processes <select id="proc-sort"><option value="cpu">by CPU</option><option value="memory">by memory</option></select></h2>
       <table id="proc-table"><thead><tr><th>PID</th><th>Name</th><th>CPU %</th><th>Mem %</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section class="panel">
+    <h2>Incident timeline <span class="muted">related alerts grouped; resolves after 5 quiet minutes</span></h2>
+    <div id="incidents"><p class="muted">No incidents in the last 24 hours.</p></div>
   </section>
 
   <section class="panel">

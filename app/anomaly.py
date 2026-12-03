@@ -22,13 +22,16 @@ def value_of(metric: dict, resource: str) -> float:
 @dataclass
 class Anomaly:
     resource: str
-    kind: str            # "threshold" or "spike"
+    kind: str            # "threshold", "spike" or "forecast"
     severity: str        # "warning" or "critical"
     value: float
     threshold: float | None = None
     baseline_mean: float | None = None
     baseline_std: float | None = None
     zscore: float | None = None
+    eta_seconds: float | None = None     # forecast alerts only
+    slope_per_hour: float | None = None
+    r2: float | None = None
 
 
 class AnomalyDetector:

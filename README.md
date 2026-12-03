@@ -8,6 +8,15 @@ detects anomalies (threshold breaches and sudden statistical spikes), and turns 
 alert that says what happened, why it was triggered, how serious it is, and what to do next. It shows
 everything on a live Chart.js dashboard.
 
+## Special features
+| Feature | What it does |
+|---|---|
+| **Predictive forecasting** | Fits a least-squares trend line (with R² confidence) to recent history and estimates *when* CPU, memory or disk will reach its critical level, e.g. "Memory reaches 92% in ~18 min". It raises an early-warning alert before anything fails and draws a dashed forecast line on the chart. |
+| **Health score (0-100)** | One number for the whole system with an explained breakdown: resource pressure, unacknowledged alerts and forecast risk, e.g. "-14 memory pressure (76%)". Graded Excellent / Good / Fair / Poor / Critical and tracked over time. |
+| **Root-cause correlation** | When an alert fires, it uses Pearson correlation to find resources that moved together, and compares process snapshots to find processes that started or grew just before it, e.g. "'node' (PID 812) started 40 s before the alert". |
+| **Incident timeline and reports** | Groups related alerts into incidents that resolve after 5 quiet minutes. Each incident has a one-click report (impact, root cause, timeline, actions) that can be saved as PDF or downloaded as Markdown. |
+| **Live demo button** | "Run stress test" loads every CPU core for 45 s, so detection, root cause and incidents can be shown live. |
+
 ## Architecture
 
 ```
@@ -29,6 +38,10 @@ everything on a live Chart.js dashboard.
 | `app/anomaly.py` | Detection: fixed thresholds, and a z-score against a rolling baseline |
 | `app/alerts.py` | Explainable alerts, troubleshooting recommendations, cooldown |
 | `app/auth.py` | Login sessions (signed cookies) and agent API keys |
+| `app/forecast.py` | Linear-regression forecasting, time-to-threshold and R² confidence |
+| `app/health.py` | Health score with breakdown |
+| `app/correlation.py` | Pearson correlation and process-change analysis for root cause |
+| `app/incidents.py` | Incident grouping, resolution and report generation |
 | `app/main.py` | FastAPI app, background collection loop, REST endpoints |
 | `static/` | Dashboard |
 | `agent.py` | Optional agent that pushes metrics from another machine |
@@ -179,6 +192,13 @@ Note: the server stores every sample in one time series, so use one data source 
 | GET | `/api/alerts/summary` | Counts per severity |
 | GET | `/api/processes?sort=cpu\|memory` | Top processes |
 | GET | `/api/config` | Active thresholds |
+| GET | `/api/health-score` | Current score, grade and breakdown |
+| GET | `/api/forecast` | Per-resource trend, ETA, confidence and projection |
+| GET | `/api/incidents` | Incident list |
+| GET | `/api/incidents/{id}` | Full incident report (JSON) |
+| GET | `/api/incidents/{id}/report.md` | Incident report as Markdown |
+| GET | `/incidents/{id}/report` | Printable report page (Save as PDF) |
+| POST | `/api/demo/stress?seconds=45` | Start a CPU stress test for demos |
 
 ## Configuration (environment variables; see `.env.example`)
 `CLOUDPULSE_USER`, `CLOUDPULSE_PASSWORD`, `CLOUDPULSE_SECRET`, `CLOUDPULSE_AGENT_KEY`, `CLOUDPULSE_SESSION_HOURS` (12), `DOMAIN`,
@@ -194,7 +214,7 @@ Note: the server stores every sample in one time series, so use one data source 
 5. **Anomaly detection**: `anomaly.py` (thresholds and z-score baseline).
 6. **Explainable alerts**: `alerts.py` (what, why, severity, impact, actions, top processes).
 7. **Dashboard**: `static/` (cards, 3 charts, process table, filterable and expandable alerts, acknowledge button).
-8. **Integration testing**: `tests/` (14 tests, including the end-to-end CPU scenario and authentication).
+8. **Integration testing**: `tests/` (26 tests: end-to-end CPU scenario, authentication, forecasting, health score, root cause, incidents).
 9. **Docker**: `Dockerfile`, `docker-compose.yml`, `docker-compose.prod.yml` (Caddy HTTPS proxy).
 10. **Deployment and docs**: `deploy/setup-vm.sh`, GitHub Actions CI/CD, this README.
 

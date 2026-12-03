@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CloudPulse incident report</title>
+<style>
+body{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1b2333;max-width:860px;margin:30px auto;padding:0 24px;line-height:1.5}
+h1{font-size:24px;margin-bottom:4px}h2{font-size:17px;margin-top:28px;border-bottom:2px solid #e5e9f0;padding-bottom:4px}
+.muted{color:#6b7385;font-size:13px}table{border-collapse:collapse;width:100%;font-size:14px}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #e5e9f0;vertical-align:top}
+th{background:#f5f7fa}.sev{font-weight:700;text-transform:uppercase;font-size:12px}.critical{color:#d62839}.warning{color:#c77d00}
+.rc{background:#eef4ff;border-left:4px solid #4c8dff;padding:10px 14px;border-radius:4px}
+.bar{display:flex;gap:8px;margin:14px 0}button,a.btn{background:#4c8dff;color:#fff;border:0;border-radius:6px;padding:7px 14px;cursor:pointer;font-size:14px;text-decoration:none}
+@media print{.bar{display:none}body{margin:0}}
+</style></head>
+<body>
+<div class="bar"><button onclick="window.print()">Save as PDF / Print</button><a class="btn" id="md">Download Markdown</a></div>
+<div id="out"><p class="muted">Loading report…</p></div>
+<script>
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const id = location.pathname.split("/")[2];
+document.getElementById("md").href = `/api/incidents/${id}/report.md`;
+const L = { cpu: "CPU", memory: "Memory", disk: "Disk", network: "Network" };
+fetch(`/api/incidents/${id}`).then((r) => { if (r.status === 401) location.href = "/login"; if (!r.ok) throw new Error(r.status); return r.json(); }).then((rep) => {
+  const i = rep.incident, rc = rep.root_cause;
+  document.title = `Incident #${i.id} report`;
+  document.getElementById("out").innerHTML = `
+  <h1>Incident #${i.id}: ${esc(i.title)}</h1><p class="muted">CloudPulse incident report · generated ${esc(rep.generated)}</p>
+  <h2>Summary</h2><table>
+   <tr><th>Status</th><td>${esc(i.status)}</td><th>Severity</th><td class="sev ${i.severity}">${esc(i.severity)}</td></tr>
+   <tr><th>Started</th><td>${esc(i.start_text)}</td><th>Ended</th><td>${esc(i.end_text)}</td></tr>
+   <tr><th>Duration</th><td>${esc(i.duration)}</td><th>Alerts</th><td>${i.alert_count}</td></tr>
+   <tr><th>Resources</th><td colspan="3">${i.resources.map((r) => L[r]).join(", ")}</td></tr></table>
+  <h2>Impact</h2><table><tr><th>Resource</th><th>Normal before</th><th>Peak during</th></tr>
+   ${rep.impact.map((m) => `<tr><td>${m.resource}</td><td>${m.baseline ?? "n/a"}%</td><td>${m.peak ?? "n/a"}%</td></tr>`).join("")}</table>
+  <h2>Root-cause analysis</h2>${rc ? `<div class="rc">${esc(rc.summary)}<ul>
+   ${(rc.suspects || []).map((s) => `<li>'${esc(s.name)}' (PID ${s.pid}): ${esc(s.reason)}</li>`).join("")}
+   ${(rc.correlated || []).map((c) => `<li>${esc(c.label)} ${esc(c.direction)} (r = ${c.r})</li>`).join("")}</ul></div>` : "<p>No root-cause data was captured.</p>"}
+  <h2>Timeline</h2><table><tr><th>Time</th><th>Severity</th><th>Event</th></tr>
+   ${rep.timeline.map((t) => `<tr><td>${esc(t.time)}</td><td class="sev ${t.severity}">${t.severity}</td><td><b>${esc(t.title)}</b><br><span class="muted">${esc(t.why)}</span></td></tr>`).join("")}</table>
+  <h2>Recommended actions</h2><ol>${rep.recommendations.map((r) => `<li>${esc(r)}</li>`).join("")}</ol>`;
+}).catch((e) => { document.getElementById("out").innerHTML = `<p>Could not load report (${esc(e.message)}).</p>`; });
+</script></body></html>
