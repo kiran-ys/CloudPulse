@@ -2,7 +2,7 @@
 # and Caddy gets a free Let's Encrypt HTTPS certificate automatically.
 {$DOMAIN} {
 	encode gzip
-	reverse_proxy 127.0.0.1:8000
+	reverse_proxy 127.0.0.1:8080
 	header {
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY

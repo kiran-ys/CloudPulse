@@ -74,9 +74,11 @@ cd CloudPulse
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+cp .env.example .env      # then set CLOUDPULSE_PASSWORD (leave empty to disable login locally)
+uvicorn app.main:app --reload --port 8080
 ```
-Then open http://localhost:8000 for the dashboard and http://localhost:8000/docs for the API.
+CloudPulse uses port **8080** by default (8000 is often taken by other projects). The `.env` file is loaded automatically.
+Then open http://localhost:8080 for the dashboard and http://localhost:8080/docs for the API.
 
 ### Tests
 ```bash
@@ -84,19 +86,16 @@ pytest -v
 ```
 
 ### Trigger a demo alert (CPU stress for 30 seconds)
+Click **Run stress test** on the dashboard, or run:
 ```bash
-python -c "import multiprocessing as m,time
-def b():
-  t=time.time()
-  while time.time()-t<30: pass
-[m.Process(target=b).start() for _ in range(m.cpu_count())]"
+python -m app.stress 30
 ```
 
 ### Docker (local)
 ```bash
 docker compose up --build
 ```
-Then open http://localhost:8000.
+Then open http://localhost:8080.
 > On macOS and Windows, Docker runs inside a VM, so the container reports the VM's resources. Run without Docker to monitor your laptop.
 
 ## Deployment (production)
@@ -203,7 +202,7 @@ Note: the server stores every sample in one time series, so use one data source 
 ## Configuration (environment variables; see `.env.example`)
 `CLOUDPULSE_USER`, `CLOUDPULSE_PASSWORD`, `CLOUDPULSE_SECRET`, `CLOUDPULSE_AGENT_KEY`, `CLOUDPULSE_SESSION_HOURS` (12), `DOMAIN`,
 `CLOUDPULSE_INTERVAL` (5 s), `CLOUDPULSE_WINDOW` (60), `CLOUDPULSE_ZSCORE` (3), `CLOUDPULSE_MIN_DELTA` (20),
-`CLOUDPULSE_COOLDOWN` (60 s), `CLOUDPULSE_RETENTION_H` (24), `CLOUDPULSE_DB`, `CLOUDPULSE_DISK_PATH`,
+`CLOUDPULSE_COOLDOWN` (60 s), `CLOUDPULSE_ALLOW_STRESS` (1; set 0 to disable the stress-test button), `PORT` (8080), `CLOUDPULSE_RETENTION_H` (24), `CLOUDPULSE_DB`, `CLOUDPULSE_DISK_PATH`,
 `CPU_WARN`/`CPU_CRIT`, `MEM_WARN`/`MEM_CRIT`, `DISK_WARN`/`DISK_CRIT`, `NET_WARN`/`NET_CRIT` (MB/s).
 
 ## Development phases (how this project was built)

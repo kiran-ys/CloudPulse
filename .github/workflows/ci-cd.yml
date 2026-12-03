@@ -44,10 +44,10 @@ jobs:
             ${{ steps.name.outputs.image }}:${{ github.sha }}
       - name: Smoke-test the image
         run: |
-          docker run -d --name cp -p 8000:8000 -e CLOUDPULSE_INTERVAL=1 ${{ steps.name.outputs.image }}:latest
-          for i in $(seq 20); do curl -fs localhost:8000/api/health && break; sleep 1; done
+          docker run -d --name cp -p 8080:8080 -e CLOUDPULSE_INTERVAL=1 ${{ steps.name.outputs.image }}:latest
+          for i in $(seq 20); do curl -fs localhost:8080/api/health && break; sleep 1; done
           sleep 3
-          curl -fs localhost:8000/api/metrics/current
+          curl -fs localhost:8080/api/metrics/current
 
   deploy:
     # Runs only after you add the DEPLOY_HOST, DEPLOY_USER and DEPLOY_SSH_KEY secrets (see README, "Deployment").
@@ -72,4 +72,4 @@ jobs:
             git pull --ff-only
             sudo docker compose -f docker-compose.prod.yml up -d --build
             sleep 10
-            curl -fs http://localhost:8000/api/health
+            curl -fs http://localhost:8080/api/health

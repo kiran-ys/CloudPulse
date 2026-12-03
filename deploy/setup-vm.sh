@@ -38,8 +38,8 @@ echo "==> Starting CloudPulse"
 sudo docker compose -f docker-compose.prod.yml up -d --build
 
 echo "==> Waiting for health check"
-for i in $(seq 30); do curl -fs http://127.0.0.1:8000/api/health >/dev/null && break; sleep 2; done
-curl -fs http://127.0.0.1:8000/api/health && echo
+for i in $(seq 30); do curl -fs http://127.0.0.1:8080/api/health >/dev/null && break; sleep 2; done
+curl -fs http://127.0.0.1:8080/api/health && echo
 
 IP=$(curl -fs https://api.ipify.org || hostname -I | awk '{print $1}')
 DOM=$(grep "^DOMAIN=" .env | cut -d= -f2)

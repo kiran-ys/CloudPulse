@@ -1,10 +1,10 @@
-# Local / demo run: docker compose up --build  ->  http://localhost:8000
+# Local / demo run: docker compose up --build  ->  http://localhost:8080
 # For a production server use docker-compose.prod.yml (HTTPS, login, monitors the host).
 services:
   cloudpulse:
     build: .
     ports:
-      - "8000:8000"
+      - "8080:8080"
     volumes:
       - cloudpulse-data:/app/data
     env_file:

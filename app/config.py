@@ -25,6 +25,7 @@ class Settings:
     min_spike_delta: float = _f("CLOUDPULSE_MIN_DELTA", 20)         # ignore tiny jumps on very flat baselines (percent points)
     alert_cooldown: float = _f("CLOUDPULSE_COOLDOWN", 60)           # seconds before the same alert repeats
     retention_hours: float = _f("CLOUDPULSE_RETENTION_H", 24)
+    allow_stress: bool = os.getenv("CLOUDPULSE_ALLOW_STRESS", "1") != "0"
     thresholds: dict = field(default_factory=lambda: {
         "cpu": Thresholds(_f("CPU_WARN", 75), _f("CPU_CRIT", 90)),
         "memory": Thresholds(_f("MEM_WARN", 80), _f("MEM_CRIT", 92)),

@@ -144,3 +144,10 @@ def test_api_features_end_to_end():
         assert c.get(f"/incidents/{iid}/report").status_code == 200
         assert c.get("/api/incidents/99999").status_code == 404
         assert c.post("/api/demo/stress?seconds=1").status_code == 422   # min 5 s
+
+
+def test_stress_module_runs_and_exits_cleanly():
+    """Regression: the stress workers must start (they crashed under 'spawn' on macOS when run via -c)."""
+    import subprocess, sys
+    r = subprocess.run([sys.executable, "-m", "app.stress", "0.2"], capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and "Error" not in r.stderr

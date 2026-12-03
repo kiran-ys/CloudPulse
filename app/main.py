@@ -319,17 +319,16 @@ def incident_report_page(inc_id: int):
 # ---------------- Demo: generate a real CPU load to show detection live ----------------
 
 _STRESS = {"proc": None, "until": 0.0}
-_BURN = ("import multiprocessing as m,time,sys\n"
-         "def b(s):\n t=time.time()\n while time.time()-t<s: pass\n"
-         "if __name__=='__main__':\n s=float(sys.argv[1]); n=m.cpu_count()\n"
-         " ps=[m.Process(target=b,args=(s,)) for _ in range(n)]\n [p.start() for p in ps]; [p.join() for p in ps]\n")
+ROOT = Path(__file__).resolve().parent.parent
 
 
 @app.post("/api/demo/stress")
 def demo_stress(seconds: int = Query(45, ge=5, le=120)):
+    if not settings.allow_stress:
+        raise HTTPException(403, "Stress test is disabled on this server (CLOUDPULSE_ALLOW_STRESS=0)")
     p = _STRESS["proc"]
     if p is not None and p.poll() is None:
         raise HTTPException(409, f"A stress test is already running for {int(_STRESS['until'] - time.time())} more seconds")
-    _STRESS["proc"] = subprocess.Popen([sys.executable, "-c", _BURN, str(seconds)])
+    _STRESS["proc"] = subprocess.Popen([sys.executable, "-m", "app.stress", str(seconds)], cwd=ROOT)
     _STRESS["until"] = time.time() + seconds
     return {"started": True, "seconds": seconds, "pid": _STRESS["proc"].pid}

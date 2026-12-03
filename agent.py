@@ -1,5 +1,5 @@
 """Optional remote agent: run on another machine to push its metrics to a CloudPulse server.
-Usage: CLOUDPULSE_AGENT_KEY=... python agent.py http://SERVER:8000 [interval_seconds]"""
+Usage: CLOUDPULSE_AGENT_KEY=... python agent.py http://SERVER:8080 [interval_seconds]"""
 import os
 import json
 import sys
@@ -8,7 +8,7 @@ import urllib.request
 
 from app.collector import MetricsCollector
 
-url = (sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8000").rstrip("/") + "/api/metrics"
+url = (sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8080").rstrip("/") + "/api/metrics"
 interval = float(sys.argv[2]) if len(sys.argv) > 2 else 5
 c = MetricsCollector()
 while True:

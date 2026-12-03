@@ -13,7 +13,7 @@ services:
     environment:
       - CLOUDPULSE_DISK_PATH=/host
     # Only reachable through Caddy, never directly from the internet
-    command: ["uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000",
+    command: ["uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8080",
               "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1"]
 
   caddy:
