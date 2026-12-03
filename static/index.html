@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CloudPulse</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+</head>
+<body>
+<header>
+  <div class="brand"><span class="pulse"></span>CloudPulse</div>
+  <div id="sysinfo" class="muted">loading…</div>
+  <div id="overall" class="badge normal">—</div>
+</header>
+<main>
+  <section class="cards">
+    <div class="card" id="card-cpu"><h3>CPU</h3><div class="big" id="v-cpu">–</div><div class="bar"><i></i></div><div class="muted" id="s-cpu"></div></div>
+    <div class="card" id="card-memory"><h3>Memory</h3><div class="big" id="v-memory">–</div><div class="bar"><i></i></div><div class="muted" id="s-memory"></div></div>
+    <div class="card" id="card-disk"><h3>Disk</h3><div class="big" id="v-disk">–</div><div class="bar"><i></i></div><div class="muted" id="s-disk"></div></div>
+    <div class="card" id="card-network"><h3>Network</h3><div class="big" id="v-network">–</div><div class="muted" id="s-network"></div></div>
+    <div class="card"><h3>Uptime</h3><div class="big" id="v-uptime">–</div><div class="muted" id="s-alerts"></div></div>
+  </section>
+
+  <section class="grid2">
+    <div class="panel"><h2>CPU & Memory (%)</h2><canvas id="chart-usage"></canvas></div>
+    <div class="panel"><h2>Network (MB/s)</h2><canvas id="chart-net"></canvas></div>
+    <div class="panel"><h2>Disk usage (%)</h2><canvas id="chart-disk"></canvas></div>
+    <div class="panel"><h2>Top processes <select id="proc-sort"><option value="cpu">by CPU</option><option value="memory">by memory</option></select></h2>
+      <table id="proc-table"><thead><tr><th>PID</th><th>Name</th><th>CPU %</th><th>Mem %</th></tr></thead><tbody></tbody></table></div>
+  </section>
+
+  <section class="panel">
+    <h2>Alerts & troubleshooting
+      <span class="filters">
+        <select id="f-sev"><option value="">All severities</option><option value="critical">Critical</option><option value="warning">Warning</option></select>
+        <select id="f-res"><option value="">All resources</option><option value="cpu">CPU</option><option value="memory">Memory</option><option value="disk">Disk</option><option value="network">Network</option></select>
+        <select id="f-hours"><option value="1">Last hour</option><option value="24" selected>Last 24h</option></select>
+      </span>
+    </h2>
+    <div id="alerts"><p class="muted">No alerts yet. The system looks healthy.</p></div>
+  </section>
+</main>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+services:
+  cloudpulse:
+    build: .
+    container_name: cloudpulse
+    ports:
+      - "8000:8000"
+    # Share the host's process & network namespaces so psutil sees the real server,
+    # not just the container. Remove these two lines to monitor only the container.
+    pid: host
+    network_mode: host
+    volumes:
+      - cloudpulse-data:/app/data
+    environment:
+      - CLOUDPULSE_INTERVAL=5
+      - CPU_WARN=75
+      - CPU_CRIT=90
+    restart: unless-stopped
+volumes:
+  cloudpulse-data:
