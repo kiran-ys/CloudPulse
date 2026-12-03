@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CloudPulse · Sign in</title><link rel="stylesheet" href="/static/style.css"></head>
+<body class="login-page">
+<form id="f" class="panel login-box">
+  <div class="brand"><span class="pulse"></span>CloudPulse</div>
+  <p class="muted">Sign in to view the monitoring dashboard</p>
+  <label>Username<input name="username" autocomplete="username" required></label>
+  <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+  <button type="submit">Sign in</button>
+  <p id="err" class="err"></p>
+</form>
+<script>
+document.getElementById("f").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const fd = new FormData(e.target), err = document.getElementById("err");
+  err.textContent = "";
+  try {
+    const r = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: fd.get("username"), password: fd.get("password") }) });
+    if (r.ok) location.href = "/"; else err.textContent = (await r.json()).detail || "Login failed";
+  } catch { err.textContent = "Server unreachable"; }
+});
+</script></body></html>

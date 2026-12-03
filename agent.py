@@ -1,5 +1,6 @@
 """Optional remote agent: run on another machine to push its metrics to a CloudPulse server.
-Usage: python agent.py http://SERVER:8000 [interval_seconds]"""
+Usage: CLOUDPULSE_AGENT_KEY=... python agent.py http://SERVER:8000 [interval_seconds]"""
+import os
 import json
 import sys
 import time
@@ -14,7 +15,7 @@ while True:
     time.sleep(interval)
     m = c.collect()
     try:
-        req = urllib.request.Request(url, json.dumps(m).encode(), {"Content-Type": "application/json"})
+        req = urllib.request.Request(url, json.dumps(m).encode(), {"Content-Type": "application/json", "X-API-Key": os.getenv("CLOUDPULSE_AGENT_KEY", "")})
         with urllib.request.urlopen(req, timeout=5) as r:
             n = len(json.load(r)["alerts"])
             print(f"sent cpu={m['cpu']}% mem={m['memory']}% alerts={n}")

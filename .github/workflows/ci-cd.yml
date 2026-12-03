@@ -1,0 +1,75 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: pytest -v
+
+  docker:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: name
+        run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.name.outputs.image }}:latest
+            ${{ steps.name.outputs.image }}:${{ github.sha }}
+      - name: Smoke-test the image
+        run: |
+          docker run -d --name cp -p 8000:8000 -e CLOUDPULSE_INTERVAL=1 ${{ steps.name.outputs.image }}:latest
+          for i in $(seq 20); do curl -fs localhost:8000/api/health && break; sleep 1; done
+          sleep 3
+          curl -fs localhost:8000/api/metrics/current
+
+  deploy:
+    # Runs only after you add the DEPLOY_HOST, DEPLOY_USER and DEPLOY_SSH_KEY secrets (see README, "Deployment").
+    needs: docker
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    env:
+      HOST: ${{ secrets.DEPLOY_HOST }}
+    steps:
+      - name: Skip when no server is configured
+        if: env.HOST == ''
+        run: echo "::notice::DEPLOY_HOST secret not set - skipping deployment."
+      - name: Deploy over SSH
+        if: env.HOST != ''
+        uses: appleboy/ssh-action@v1.2.0
+        with:
+          host: ${{ secrets.DEPLOY_HOST }}
+          username: ${{ secrets.DEPLOY_USER }}
+          key: ${{ secrets.DEPLOY_SSH_KEY }}
+          script: |
+            cd ~/cloudpulse
+            git pull --ff-only
+            sudo docker compose -f docker-compose.prod.yml up -d --build
+            sleep 10
+            curl -fs http://localhost:8000/api/health

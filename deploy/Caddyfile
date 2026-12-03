@@ -1,0 +1,11 @@
+# DOMAIN=:80 serves plain HTTP. Set a hostname (e.g. monitor.example.com or 34-12-5-6.sslip.io)
+# and Caddy gets a free Let's Encrypt HTTPS certificate automatically.
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy 127.0.0.1:8000
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+	}
+}

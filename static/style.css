@@ -28,3 +28,9 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;p
 .alert ol{margin:4px 0 10px;padding-left:20px}
 button{background:var(--accent);color:#fff;border:0;border-radius:6px;padding:5px 12px;cursor:pointer}
 code{background:var(--bg);padding:1px 5px;border-radius:4px}
+.login-page{display:flex;align-items:center;justify-content:center;min-height:100vh}
+.login-box{width:320px;display:flex;flex-direction:column;gap:12px}
+.login-box label{display:flex;flex-direction:column;gap:4px;font-size:13px;color:var(--muted)}
+.login-box input{background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:8px}
+.login-box button{padding:9px}.err{color:var(--crit);font-size:13px;min-height:1em;margin:0}
+#logout{background:transparent;border:1px solid var(--line);color:var(--muted)}

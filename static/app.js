@@ -5,6 +5,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 
 async function api(path, opts) {
   const r = await fetch(path, opts);
+  if (r.status === 401) { location.href = "/login"; throw new Error("not authenticated"); }
   if (!r.ok) throw new Error(`${path}: ${r.status}`);
   return r.json();
 }
@@ -106,6 +107,11 @@ async function init() {
     const s = await api("/api/system");
     $("#sysinfo").textContent = `${s.hostname} · ${s.os} · ${s.cpu_cores} cores`;
   } catch (e) { $("#sysinfo").textContent = "backend unreachable"; }
+  try {
+    const me = await api("/api/me");
+    if (me.auth) { const b = $("#logout"); b.hidden = false; b.title = `Signed in as ${me.user}`;
+      b.onclick = async () => { await fetch("/api/logout", { method: "POST" }); location.href = "/login"; }; }
+  } catch (e) {}
   ["#f-sev", "#f-res", "#f-hours"].forEach((s) => $(s).addEventListener("change", refreshAlerts));
   $("#proc-sort").addEventListener("change", refreshProcesses);
   const tick = () => { refreshCurrent(); refreshHistory(); refreshAlerts(); refreshProcesses(); };

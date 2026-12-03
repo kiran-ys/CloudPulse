@@ -1,4 +1,6 @@
 # CloudPulse
+[![CI/CD](https://github.com/kiran-ys/CloudPulse/actions/workflows/ci-cd.yml/badge.svg)](https://github.com/kiran-ys/CloudPulse/actions/workflows/ci-cd.yml)
+
 **An explainable, anomaly-aware cloud resource monitoring and troubleshooting system.**
 
 CloudPulse collects real CPU, memory, disk and network metrics with `psutil`, stores them in SQLite,
@@ -26,6 +28,7 @@ everything on a live Chart.js dashboard.
 | `app/database.py` | SQLite schema plus thread-safe insert and query helpers |
 | `app/anomaly.py` | Detection: fixed thresholds, and a z-score against a rolling baseline |
 | `app/alerts.py` | Explainable alerts, troubleshooting recommendations, cooldown |
+| `app/auth.py` | Login sessions (signed cookies) and agent API keys |
 | `app/main.py` | FastAPI app, background collection loop, REST endpoints |
 | `static/` | Dashboard |
 | `agent.py` | Optional agent that pushes metrics from another machine |
@@ -76,26 +79,87 @@ def b():
 [m.Process(target=b).start() for _ in range(m.cpu_count())]"
 ```
 
-### Docker
+### Docker (local)
 ```bash
-docker build -t cloudpulse .
-docker run -d -p 8000:8000 --name cloudpulse cloudpulse
-# or, on a Linux server, monitor the host itself (pid/network namespaces):
-docker compose up -d --build
+docker compose up --build
 ```
-> On macOS and Windows, Docker runs inside a VM, so the container reports the VM's resources. Run locally to monitor your laptop.
+Then open http://localhost:8000.
+> On macOS and Windows, Docker runs inside a VM, so the container reports the VM's resources. Run without Docker to monitor your laptop.
 
-### Deploying to a cloud VM (AWS EC2 / GCP / Azure, free tier)
+## Deployment (production)
+
+The production stack (`docker-compose.prod.yml`) runs two containers:
+- **cloudpulse** uses the host's process and network namespaces and mounts the host disk read-only, so it monitors the **real server**. It listens only on 127.0.0.1.
+- **caddy** is a reverse proxy on ports 80/443. It gets free HTTPS certificates from Let's Encrypt automatically and adds security headers.
+
+### Step 1: Create a Linux VM (pick one cloud; all have free tiers)
+Use Ubuntu 22.04 or 24.04, 1 vCPU / 1 GB RAM, and open ports **22, 80 and 443**.
+
+**Google Cloud (e2-micro is Always Free in us-central1, us-west1 and us-east1):**
 ```bash
-sudo apt update && sudo apt install -y docker.io docker-compose-v2 git
-git clone <your-repo-url> cloudpulse && cd cloudpulse
-sudo docker compose up -d --build
+gcloud compute instances create cloudpulse --zone=us-central1-a --machine-type=e2-micro \
+  --image-family=ubuntu-2404-lts-amd64 --image-project=ubuntu-os-cloud --boot-disk-size=30GB --tags=http-server,https-server
+gcloud compute firewall-rules create allow-web --allow=tcp:80,tcp:443 --target-tags=http-server,https-server
+gcloud compute ssh cloudpulse --zone=us-central1-a
 ```
-Open port 8000 in the VM's security group or firewall, then visit `http://<public-ip>:8000`.
+**AWS EC2:** Launch Instance → Ubuntu 24.04 → t2.micro or t3.micro (free tier) → create a key pair →
+in the security group allow SSH (22), HTTP (80) and HTTPS (443) → `ssh -i key.pem ubuntu@<public-ip>`.
+
+**Azure:**
+```bash
+az vm create -g cloudpulse-rg -n cloudpulse --image Ubuntu2404 --size Standard_B1s --generate-ssh-keys
+az vm open-port -g cloudpulse-rg -n cloudpulse --port 80,443
+```
+
+### Step 2: Install CloudPulse on the VM (one command)
+```bash
+curl -fsSL https://raw.githubusercontent.com/kiran-ys/CloudPulse/main/deploy/setup-vm.sh | bash
+```
+The script installs Docker, clones this repository and creates `~/cloudpulse/.env` with a **randomly generated password**,
+a cookie-signing secret and an agent key. It then starts the stack and prints the URL and login.
+
+**HTTPS:** point a domain at the VM's IP, or use the free `sslip.io` hostname (for IP 34.12.5.6 that is `34-12-5-6.sslip.io`):
+```bash
+DOMAIN=34-12-5-6.sslip.io bash ~/cloudpulse/deploy/setup-vm.sh
+```
+If `.env` already exists, edit its `DOMAIN=` line and run `sudo docker compose -f docker-compose.prod.yml up -d`.
+
+### Step 3: Continuous deployment with GitHub Actions
+`.github/workflows/ci-cd.yml` runs on every push:
+1. **test**: runs `pytest` on Python 3.12.
+2. **docker**: builds the image, pushes it to `ghcr.io/kiran-ys/cloudpulse`, then smoke-tests it.
+3. **deploy**: connects to the VM over SSH, runs `git pull` and restarts the stack, then checks `/api/health`.
+
+To enable step 3, add these in GitHub → Settings → Secrets and variables → Actions:
+
+| Secret | Value |
+|---|---|
+| `DEPLOY_HOST` | VM public IP |
+| `DEPLOY_USER` | SSH user (`ubuntu`, or your GCP username) |
+| `DEPLOY_SSH_KEY` | Private key whose public half is in the VM's `~/.ssh/authorized_keys` |
+
+Without these secrets, the deploy job is skipped and steps 1 and 2 still run.
+
+### Operations
+```bash
+cd ~/cloudpulse
+sudo docker compose -f docker-compose.prod.yml ps        # status
+sudo docker compose -f docker-compose.prod.yml logs -f   # logs
+sudo docker compose -f docker-compose.prod.yml restart   # restart
+grep PASSWORD .env                                       # show login password
+```
+Data lives in the `cloudpulse-data` Docker volume and survives restarts and redeploys.
+
+### Security
+- The dashboard and API require a login (signed HttpOnly session cookie, 12 h expiry, 1 s delay after a failed attempt).
+- Agents authenticate with the `X-API-Key` header (`CLOUDPULSE_AGENT_KEY`).
+- `/api/health` is public so load balancers and CI can check it.
+- Leave `CLOUDPULSE_PASSWORD` empty only for local development; that disables the login.
+- `.env` holds the secrets and is git-ignored.
 
 ### Monitoring another machine
 ```bash
-python agent.py http://<cloudpulse-server>:8000 5
+CLOUDPULSE_AGENT_KEY=<key from .env> python agent.py https://<your-domain> 5
 ```
 Note: the server stores every sample in one time series, so use one data source per server
 (the built-in loop or a single agent). Set `CLOUDPULSE_INTERVAL=0` on the server to disable its own loop.
@@ -103,7 +167,9 @@ Note: the server stores every sample in one time series, so use one data source 
 ## API
 | Method | Path | Description |
 |---|---|---|
-| GET | `/api/health` | Service health |
+| POST | `/api/login`, `/api/logout` | Start or end a dashboard session |
+| GET | `/api/me` | Current user |
+| GET | `/api/health` | Service health (public) |
 | GET | `/api/system` | Host info |
 | GET | `/api/metrics/current` | Latest sample and per-resource status (normal / warning / critical) |
 | GET | `/api/metrics/history?minutes=15` | Time series |
@@ -114,7 +180,8 @@ Note: the server stores every sample in one time series, so use one data source 
 | GET | `/api/processes?sort=cpu\|memory` | Top processes |
 | GET | `/api/config` | Active thresholds |
 
-## Configuration (environment variables)
+## Configuration (environment variables; see `.env.example`)
+`CLOUDPULSE_USER`, `CLOUDPULSE_PASSWORD`, `CLOUDPULSE_SECRET`, `CLOUDPULSE_AGENT_KEY`, `CLOUDPULSE_SESSION_HOURS` (12), `DOMAIN`,
 `CLOUDPULSE_INTERVAL` (5 s), `CLOUDPULSE_WINDOW` (60), `CLOUDPULSE_ZSCORE` (3), `CLOUDPULSE_MIN_DELTA` (20),
 `CLOUDPULSE_COOLDOWN` (60 s), `CLOUDPULSE_RETENTION_H` (24), `CLOUDPULSE_DB`, `CLOUDPULSE_DISK_PATH`,
 `CPU_WARN`/`CPU_CRIT`, `MEM_WARN`/`MEM_CRIT`, `DISK_WARN`/`DISK_CRIT`, `NET_WARN`/`NET_CRIT` (MB/s).
@@ -127,10 +194,10 @@ Note: the server stores every sample in one time series, so use one data source 
 5. **Anomaly detection**: `anomaly.py` (thresholds and z-score baseline).
 6. **Explainable alerts**: `alerts.py` (what, why, severity, impact, actions, top processes).
 7. **Dashboard**: `static/` (cards, 3 charts, process table, filterable and expandable alerts, acknowledge button).
-8. **Integration testing**: `tests/` (10 tests, including the end-to-end CPU scenario).
-9. **Docker**: `Dockerfile`, `docker-compose.yml`.
-10. **Deployment and docs**: this README.
+8. **Integration testing**: `tests/` (14 tests, including the end-to-end CPU scenario and authentication).
+9. **Docker**: `Dockerfile`, `docker-compose.yml`, `docker-compose.prod.yml` (Caddy HTTPS proxy).
+10. **Deployment and docs**: `deploy/setup-vm.sh`, GitHub Actions CI/CD, this README.
 
 ## Future extensions
 Cloud provider integrations (AWS CloudWatch, Azure Monitor) as additional collectors, email or Slack notifications,
-multi-host support (a `host` column), ML-based detection (Isolation Forest), and authentication.
+multi-host support (a `host` column), ML-based detection (Isolation Forest), and user roles.

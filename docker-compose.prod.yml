@@ -1,0 +1,34 @@
+# Production: CloudPulse monitors the HOST server, sits behind Caddy (automatic HTTPS).
+# Start: docker compose -f docker-compose.prod.yml up -d --build
+services:
+  cloudpulse:
+    build: .
+    restart: unless-stopped
+    pid: host               # see the host's processes
+    network_mode: host      # see the host's network traffic
+    volumes:
+      - cloudpulse-data:/app/data
+      - /:/host:ro          # measure the host's root disk
+    env_file: .env
+    environment:
+      - CLOUDPULSE_DISK_PATH=/host
+    # Only reachable through Caddy, never directly from the internet
+    command: ["uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000",
+              "--proxy-headers", "--forwarded-allow-ips", "127.0.0.1"]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    network_mode: host
+    env_file: .env
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - cloudpulse
+
+volumes:
+  cloudpulse-data:
+  caddy-data:
+  caddy-config:

@@ -10,12 +10,13 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .alerts import AlertManager, build_alert
+from . import auth
 from .anomaly import RESOURCES, AnomalyDetector, value_of
 from .collector import MetricsCollector, system_info, top_processes
 from .config import settings
@@ -97,6 +98,43 @@ async def collection_loop(monitor: Monitor):
 app = FastAPI(title="CloudPulse", version="1.0.0", lifespan=lifespan,
               description="Explainable, anomaly-aware resource monitoring")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+app.middleware("http")(auth.auth_middleware)
+
+
+class LoginIn(BaseModel):
+    username: str = Field(max_length=100)
+    password: str = Field(max_length=200)
+
+
+@app.get("/login", include_in_schema=False)
+def login_page():
+    return FileResponse(STATIC / "login.html")
+
+
+@app.post("/api/login")
+async def login(body: LoginIn, request: Request):
+    if not auth.auth_enabled():
+        return {"ok": True, "auth": False}
+    if not auth.check_credentials(body.username, body.password):
+        await asyncio.sleep(1)  # slow down password guessing
+        raise HTTPException(401, "Invalid username or password")
+    resp = JSONResponse({"ok": True})
+    https = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    resp.set_cookie(auth.COOKIE, auth.make_token(body.username), httponly=True, samesite="lax",
+                    secure=https, max_age=int(auth.SESSION_HOURS * 3600))
+    return resp
+
+
+@app.post("/api/logout")
+def logout():
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(auth.COOKIE)
+    return resp
+
+
+@app.get("/api/me")
+def me(request: Request):
+    return {"auth": auth.auth_enabled(), "user": auth.verify_token(request.cookies.get(auth.COOKIE))}
 
 
 @app.get("/", include_in_schema=False)
