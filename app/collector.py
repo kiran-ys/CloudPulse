@@ -3,6 +3,8 @@ import os
 import time
 import psutil
 
+from .diskspace import disk_space
+
 DISK_PATH = os.getenv("CLOUDPULSE_DISK_PATH", "/")
 
 
@@ -24,13 +26,8 @@ class MetricsCollector:
 
         mem = psutil.virtual_memory()
         try:
-            disk = psutil.disk_usage(DISK_PATH)
-            # Use (total - free) / total. On macOS "/" is a small read-only system volume that
-            # shares its disk with the Data volume, so psutil's used/percent badly understate
-            # how full the disk really is (e.g. 52% shown when the disk is 95% full).
-            disk_pct = round(100 * (disk.total - disk.free) / disk.total, 1) if disk.total else 0.0
-            disk_free = disk.free / 1_073_741_824
-            disk_total = disk.total / 1_073_741_824
+            d = disk_space(DISK_PATH)       # matches the OS's own storage view (see diskspace.py)
+            disk_pct, disk_free, disk_total = d["percent"], d["free_gb"], d["total_gb"]
         except OSError:
             disk_pct = disk_free = disk_total = 0.0
 

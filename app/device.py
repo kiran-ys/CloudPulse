@@ -7,6 +7,8 @@ import time
 
 import psutil
 
+from .diskspace import disk_space
+
 
 def _cpu_model() -> str:
     try:
@@ -42,13 +44,11 @@ def device_info() -> dict:
         if part.fstype in ("", "squashfs", "tmpfs", "devtmpfs", "overlay") or "/System/Volumes/" in part.mountpoint and part.mountpoint != "/System/Volumes/Data":
             continue
         try:
-            u = psutil.disk_usage(part.mountpoint)
+            u = disk_space(part.mountpoint)   # decimal GB + OS-accurate available space
         except OSError:
             continue
-        used = u.total - u.free   # whole-disk usage (see collector.py: APFS volumes share space)
-        disks.append({"mount": part.mountpoint, "fstype": part.fstype, "total_gb": _gb(u.total),
-                      "used_gb": _gb(used), "free_gb": _gb(u.free),
-                      "percent": round(100 * used / u.total, 1) if u.total else 0.0})
+        disks.append({"mount": part.mountpoint, "fstype": part.fstype, "total_gb": u["total_gb"],
+                      "used_gb": u["used_gb"], "free_gb": u["free_gb"], "percent": u["percent"]})
     nets = []
     stats = psutil.net_if_stats()
     for name, addrs in psutil.net_if_addrs().items():

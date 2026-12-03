@@ -42,7 +42,7 @@ async function refreshCurrent() {
     const m = await api("/api/metrics/current");
     setCard("cpu", `${m.cpu.toFixed(1)}%`, m.status.cpu, m.status.cpu, m.cpu);
     setCard("memory", `${m.memory.toFixed(1)}%`, `${m.memory_used_gb ?? "?"} / ${m.memory_total_gb ?? "?"} GB`, m.status.memory, m.memory);
-    setCard("disk", `${m.disk.toFixed(1)}%`, `${m.disk_free_gb ?? "?"} GB free`, m.status.disk, m.disk);
+    setCard("disk", `${m.disk.toFixed(1)}%`, `${m.disk_free_gb ?? "?"} GB available of ${m.disk_total_gb ?? "?"} GB`, m.status.disk, m.disk);
     setCard("network", `${(m.net_up_mbps + m.net_down_mbps).toFixed(2)} MB/s`, `↑ ${m.net_up_mbps} ↓ ${m.net_down_mbps}`, m.status.network, 0);
     $("#v-uptime").textContent = m.uptime_seconds ? fmtUptime(m.uptime_seconds) : "–";
     const o = $("#overall"); o.className = `badge ${m.overall}`; o.textContent = m.overall === "normal" ? "Healthy" : m.overall;

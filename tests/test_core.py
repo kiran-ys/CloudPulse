@@ -63,8 +63,21 @@ def test_cooldown():
 
 
 def test_disk_percent_counts_whole_disk():
-    """Regression: APFS '/' shares its disk with the Data volume; percent must be (total - free) / total."""
-    import psutil
+    """Regression: percent = (total - available) / total in decimal GB, never psutil's volume-only percent."""
+    from app.diskspace import disk_space
     m = MetricsCollector().collect()
-    u = psutil.disk_usage("/")
-    assert abs(m["disk"] - 100 * (u.total - u.free) / u.total) < 1.0
+    d = disk_space("/")
+    assert abs(m["disk"] - d["percent"]) < 1.0
+    assert abs(d["total_gb"] * 1e9 - d["total"]) < 1e7
+    assert abs(d["used_gb"] + d["free_gb"] - d["total_gb"]) < 0.05
+
+
+def test_macos_available_includes_purgeable():
+    import sys
+    import psutil
+    import pytest
+    from app.diskspace import _mac_available
+    if sys.platform != "darwin":
+        pytest.skip("macOS only")
+    mac = _mac_available("/")
+    assert mac is not None and mac >= psutil.disk_usage("/").free * 0.98
