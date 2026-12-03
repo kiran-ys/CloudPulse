@@ -15,15 +15,15 @@ def test_end_to_end_cpu_scenario():
         assert alerts and alerts[0]["severity"] == "critical" and alerts[0]["resource"] == "cpu"
         assert "processes" in alerts[0] and alerts[0]["recommendations"]
 
-        cur = c.get("/api/metrics/current").json()
+        cur = c.get("/api/metrics/current?host=agent").json()
         assert cur["status"]["cpu"] == "critical" and cur["overall"] == "critical"
 
-        listed = c.get("/api/alerts?severity=critical&resource=cpu").json()
+        listed = c.get("/api/alerts?severity=critical&resource=cpu&host=agent").json()
         assert listed and listed[0]["explanation"]["why_triggered"]
         assert c.post(f"/api/alerts/{listed[0]['id']}/ack").json()["acknowledged"]
         assert c.post("/api/alerts/999999/ack").status_code == 404
-        assert c.get("/api/alerts/summary").json()["critical"] >= 1
-        assert len(c.get("/api/metrics/history?minutes=5").json()) == 21
+        assert c.get("/api/alerts/summary?host=agent").json()["critical"] >= 1
+        assert len(c.get("/api/metrics/history?minutes=5&host=agent").json()) == 21
 
 
 def test_validation_errors():

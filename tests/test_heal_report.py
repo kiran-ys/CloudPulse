@@ -78,9 +78,11 @@ def test_suggestions_by_resource():
 
 def test_action_api_and_audit_log(child):
     with TestClient(app) as c:
+        mon = c.app.state.monitor            # actions only exist for this server's own machine
         for i in range(12):
-            c.post("/api/metrics", json={"cpu": 20, "memory": 40, "disk": 50})
-        alert = c.post("/api/metrics", json={"cpu": 97, "memory": 40, "disk": 50}).json()["alerts"][0]
+            mon.ingest({"timestamp": time.time(), "cpu": 20, "memory": 40, "disk": 50, "net_up_mbps": 0, "net_down_mbps": 0})
+        alert = mon.ingest({"timestamp": time.time(), "cpu": 97, "memory": 40, "disk": 50,
+                            "net_up_mbps": 0, "net_down_mbps": 0})[0]
         acts = c.get(f"/api/alerts/{alert['id']}/actions").json()
         assert acts["enabled"] and {a["type"] for a in acts["actions"]} >= {"throttle_process"}
         body = {"action": "terminate_process", "target": _target(child), "alert_id": alert["id"]}
@@ -113,7 +115,7 @@ def test_report_api_and_device():
             c.post("/api/metrics", json={"timestamp": now - 200 + i * 10, "cpu": 30 + i, "memory": 50, "disk": 60})
         dev = c.get("/api/device").json()
         assert dev["cpu_logical_cores"] >= 1 and dev["ram_total_gb"] > 0 and "disks" in dev
-        r = c.get("/api/report?minutes=10").json()
+        r = c.get("/api/report?minutes=10&host=agent").json()
         assert r["samples"] >= 20 and r["summary"]["cpu"]["max"] >= 49 and r["series"]
         assert r["device"]["hostname"] and "seconds_above_warning" in r
         assert c.get(f"/api/report?start={now - 100}&end={now - 200}").status_code == 422

@@ -28,7 +28,7 @@ from .health import health_score
 from .incidents import IncidentTracker, build_report, report_markdown
 from .collector import MetricsCollector, system_info, top_processes
 from .config import settings
-from .database import Database
+from .database import LOCAL, Database
 
 log = logging.getLogger("cloudpulse")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -47,6 +47,24 @@ class MetricIn(BaseModel):
     memory_total_gb: float | None = None
     disk_free_gb: float | None = None
     uptime_seconds: int | None = None
+    disk_total_gb: float | None = None
+    # Multi-machine: which computer this sample comes from (agent.py fills these in)
+    host_id: str | None = Field(None, max_length=64, pattern=r"^[A-Za-z0-9._-]+$")
+    host_name: str | None = Field(None, max_length=100)
+    processes: list[dict] | None = Field(None, max_length=200)
+    device: dict | None = None
+
+
+class HostState:
+    """Everything the monitor remembers about one machine."""
+
+    def __init__(self, db: Database, host: str):
+        self.host = host
+        self.alerts = AlertManager(settings.alert_cooldown)
+        self.incidents = IncidentTracker(db, host=host)
+        self.proc_history = ProcessHistory()
+        self.latest_health: dict | None = None
+        self.latest_forecasts: dict = {}
 
 
 class Monitor:
@@ -54,21 +72,35 @@ class Monitor:
         self.db = db
         self.detector = AnomalyDetector(settings)
         self.forecaster = Forecaster(settings)
-        self.alerts = AlertManager(settings.alert_cooldown)
-        self.incidents = IncidentTracker(db)
-        self.proc_history = ProcessHistory()
+        self.hosts: dict[str, HostState] = {}
         self.started = time.time()
         self.samples = 0
         self.errors = 0
-        self.latest_health: dict | None = None
-        self.latest_forecasts: dict = {}
+
+    def state(self, host: str = LOCAL) -> HostState:
+        if host not in self.hosts:
+            self.hosts[host] = HostState(self.db, host)
+        return self.hosts[host]
+
+    # Back-compat shortcuts for this server's own machine
+    @property
+    def proc_history(self):
+        return self.state().proc_history
+
+    @property
+    def latest_health(self):
+        return self.state().latest_health
+
+    @property
+    def latest_forecasts(self):
+        return self.state().latest_forecasts
 
     def overall_status(self, metric: dict) -> tuple[dict, str]:
         status = {r: self.detector.status_of(r, value_of(metric, r)) for r in RESOURCES}
         return status, max(status.values(), key=["normal", "warning", "critical"].index)
 
-    def run_forecasts(self, metric: dict, now: float) -> dict:
-        long_hist = self.db.recent_metrics(limit=2200, since=now - 3 * 3600) + [metric]
+    def run_forecasts(self, metric: dict, now: float, host: str = LOCAL) -> dict:
+        long_hist = self.db.recent_metrics(limit=2200, since=now - 3 * 3600, host=host) + [metric]
         short = [m for m in long_hist if m["timestamp"] >= now - 1800]
         out = {}
         for res in ("cpu", "memory"):
@@ -93,12 +125,17 @@ class Monitor:
             except remediation.ActionError as e:
                 self.db.log_action("auto-heal", s["type"], s["target"], False, str(e), alert["id"])
 
-    def ingest(self, metric: dict) -> list[dict]:
+    def ingest(self, metric: dict, host: str = LOCAL, processes: list[dict] | None = None) -> list[dict]:
+        """processes: process list pushed by a remote agent (None = this machine, read live)."""
+        st = self.state(host)
+        metric["host"] = host
         now = metric["timestamp"]
-        history = self.db.recent_metrics(limit=settings.history_window)
+        if processes is not None:
+            st.proc_history.add(processes)
+        history = self.db.recent_metrics(limit=settings.history_window, host=host)
         anomalies = self.detector.detect(metric, history)
-        forecasts = self.run_forecasts(metric, now)
-        self.latest_forecasts = forecasts
+        forecasts = self.run_forecasts(metric, now, host)
+        st.latest_forecasts = forecasts
         flagged = {a.resource for a in anomalies}
         for f in forecasts.values():
             if f.at_risk and f.resource not in flagged:
@@ -107,31 +144,32 @@ class Monitor:
 
         new_alerts = []
         for anomaly in anomalies:
-            if not self.alerts.should_emit(anomaly, now):
+            if not st.alerts.should_emit(anomaly, now):
                 continue
-            alert = build_alert(anomaly, metric)
+            alert = build_alert(anomaly, metric, processes)
             alert["timestamp"] = now
+            alert["host"] = host
             try:
                 alert["root_cause"] = analyze(anomaly.resource, history + [metric], alert.get("processes", []),
-                                              self.proc_history, now)
+                                              st.proc_history, now)
             except Exception:
                 log.exception("root-cause analysis failed")
                 alert["root_cause"] = None
             # Forecasts are early warnings, not incidents; only real anomalies open/extend incidents.
-            alert["incident_id"] = None if anomaly.kind == "forecast" else self.incidents.on_alert(alert)
+            alert["incident_id"] = None if anomaly.kind == "forecast" else st.incidents.on_alert(alert)
             alert["id"] = self.db.insert_alert(alert)
             new_alerts.append(alert)
-            if settings.auto_heal:
+            if settings.auto_heal and host == LOCAL:  # actions only run on this server's own machine
                 self.auto_heal(alert)
             log.warning("ALERT %s", alert["title"])
 
-        recent = self.db.list_alerts(since=now - 900, limit=200)
-        self.latest_health = health_score(metric, settings, recent, forecasts)
-        metric["health"] = self.latest_health["score"]
+        recent = self.db.list_alerts(since=now - 900, limit=200, host=host)
+        st.latest_health = health_score(metric, settings, recent, forecasts)
+        metric["health"] = st.latest_health["score"]
         self.db.insert_metric(metric)
         self.samples += 1
         _, overall = self.overall_status(metric)
-        self.incidents.maybe_resolve(overall, now)
+        st.incidents.maybe_resolve(overall, now)
         return new_alerts
 
 
@@ -140,6 +178,8 @@ async def lifespan(app: FastAPI):
     db = Database(settings.db_path)
     monitor = Monitor(db)
     app.state.db, app.state.monitor = db, monitor
+    info = system_info()
+    db.upsert_host(LOCAL, settings.server_name or f"{info.get('hostname', 'server')} (server)", "local")
     task = None
     if settings.collect_interval > 0:
         task = asyncio.create_task(collection_loop(monitor))
@@ -159,6 +199,7 @@ async def collection_loop(monitor: Monitor):
                 monitor.proc_history.add(procs)
             metric = await asyncio.to_thread(collector.collect)
             await asyncio.to_thread(monitor.ingest, metric)
+            monitor.db.upsert_host(LOCAL, monitor.db.get_host(LOCAL)["name"], "local", seen=metric["timestamp"])
             ticks += 1
             if ticks % 720 == 0:
                 monitor.db.purge_older_than(settings.retention_hours)
@@ -228,9 +269,23 @@ def system():
     return system_info()
 
 
+HostQ = Query(LOCAL, max_length=64, pattern=r"^[A-Za-z0-9._-]+$",
+              description="Machine id from /api/hosts (default: this server)")
+
+
+@app.get("/api/hosts")
+def hosts():
+    now = time.time()
+    out = app.state.db.list_hosts()
+    for h in out:
+        h["online"] = h["last_seen"] is not None and now - h["last_seen"] < max(30, settings.collect_interval * 6)
+        h["local"] = h["id"] == LOCAL
+    return out
+
+
 @app.get("/api/metrics/current")
-def current():
-    rows = app.state.db.recent_metrics(limit=1)
+def current(host: str = HostQ):
+    rows = app.state.db.recent_metrics(limit=1, host=host)
     if not rows:
         raise HTTPException(404, "No metrics collected yet, wait a few seconds")
     m = rows[0]
@@ -239,23 +294,30 @@ def current():
 
 
 @app.get("/api/metrics/history")
-def history(minutes: float = Query(15, gt=0, le=24 * 60), limit: int = Query(500, gt=0, le=5000)):
-    return app.state.db.recent_metrics(limit=limit, since=time.time() - minutes * 60)
+def history(minutes: float = Query(15, gt=0, le=24 * 60), limit: int = Query(500, gt=0, le=5000), host: str = HostQ):
+    return app.state.db.recent_metrics(limit=limit, since=time.time() - minutes * 60, host=host)
 
 
 @app.post("/api/metrics", status_code=201)
 def push_metric(body: MetricIn):
     metric = body.model_dump()
+    host = metric.pop("host_id") or "agent"
+    if host == LOCAL:
+        raise HTTPException(422, f"host_id '{LOCAL}' is reserved for this server's own machine")
+    name = metric.pop("host_name") or host
+    procs, dev = metric.pop("processes"), metric.pop("device")
     metric["timestamp"] = metric["timestamp"] or time.time()
-    alerts = app.state.monitor.ingest(metric)
-    return {"stored": True, "alerts": alerts}
+    db = app.state.db
+    db.upsert_host(host, name, "agent", device=dev, processes=procs, seen=time.time())
+    alerts = app.state.monitor.ingest(metric, host=host, processes=procs)
+    return {"stored": True, "host": host, "alerts": alerts}
 
 
 @app.get("/api/alerts")
 def alerts(severity: str | None = Query(None, pattern="^(warning|critical)$"),
            resource: str | None = Query(None, pattern="^(cpu|memory|disk|network)$"),
-           hours: float = Query(24, gt=0), limit: int = Query(100, gt=0, le=1000)):
-    return app.state.db.list_alerts(severity, resource, limit, time.time() - hours * 3600)
+           hours: float = Query(24, gt=0), limit: int = Query(100, gt=0, le=1000), host: str = HostQ):
+    return app.state.db.list_alerts(severity, resource, limit, time.time() - hours * 3600, host=host)
 
 
 @app.post("/api/alerts/{alert_id}/ack")
@@ -266,14 +328,19 @@ def ack(alert_id: int):
 
 
 @app.get("/api/alerts/summary")
-def summary(hours: float = Query(24, gt=0)):
-    c = app.state.db.alert_counts(time.time() - hours * 3600)
+def summary(hours: float = Query(24, gt=0), host: str = HostQ):
+    c = app.state.db.alert_counts(time.time() - hours * 3600, host=host)
     return {"critical": c.get("critical", 0), "warning": c.get("warning", 0)}
 
 
 @app.get("/api/processes")
-def processes(sort: str = Query("cpu", pattern="^(cpu|memory)$"), limit: int = Query(10, gt=0, le=50)):
-    return top_processes(sort, limit)
+def processes(sort: str = Query("cpu", pattern="^(cpu|memory)$"), limit: int = Query(10, gt=0, le=50),
+              host: str = HostQ):
+    if host == LOCAL:
+        return top_processes(sort, limit)
+    h = app.state.db.get_host(host)
+    procs = (h or {}).get("processes") or []
+    return sorted(procs, key=lambda p: p.get(sort, 0), reverse=True)[:limit]
 
 
 @app.get("/api/config")
@@ -286,19 +353,19 @@ def config():
 # ---------------- Health score, forecasting, incidents ----------------
 
 @app.get("/api/health-score")
-def get_health_score():
-    h = app.state.monitor.latest_health
+def get_health_score(host: str = HostQ):
+    h = app.state.monitor.state(host).latest_health
     if h is None:
         raise HTTPException(404, "No health score yet, wait a few seconds")
     return h
 
 
 @app.get("/api/forecast")
-def get_forecast():
+def get_forecast(host: str = HostQ):
     mon: Monitor = app.state.monitor
-    hist = app.state.db.recent_metrics(limit=360, since=time.time() - 1800)
+    hist = app.state.db.recent_metrics(limit=360, since=time.time() - 1800, host=host)
     out = {}
-    for res, f in mon.latest_forecasts.items():
+    for res, f in mon.state(host).latest_forecasts.items():
         d = f.as_dict()
         if res != "disk":
             d["projection"] = Forecaster.projection(hist, res)
@@ -307,8 +374,8 @@ def get_forecast():
 
 
 @app.get("/api/incidents")
-def incidents(hours: float = Query(24, gt=0), limit: int = Query(50, gt=0, le=500)):
-    return app.state.db.list_incidents(limit, time.time() - hours * 3600)
+def incidents(hours: float = Query(24, gt=0), limit: int = Query(50, gt=0, le=500), host: str = HostQ):
+    return app.state.db.list_incidents(limit, time.time() - hours * 3600, host=host)
 
 
 @app.get("/api/incidents/{inc_id}")
@@ -381,6 +448,9 @@ def alert_actions(alert_id: int):
     alert = app.state.db.get_alert(alert_id)
     if not alert:
         raise HTTPException(404, "Alert not found")
+    if (alert.get("host") or LOCAL) != LOCAL:
+        return {"enabled": False, "auto_heal": False, "actions": [],
+                "reason": "Fix-it actions only run on the machine this server runs on"}
     return {"enabled": settings.allow_actions, "auto_heal": settings.auto_heal,
             "actions": remediation.suggestions(alert) if settings.allow_actions else []}
 
@@ -416,21 +486,33 @@ def action_log(limit: int = Query(50, gt=0, le=500)):
 
 # ---------------- Measurement reports ----------------
 
+def _device_of(host: str) -> dict:
+    if host == LOCAL:
+        return device_info()
+    h = app.state.db.get_host(host)
+    if not h:
+        raise HTTPException(404, "Unknown machine")
+    return h.get("device") or {"hostname": h["name"], "note": "This agent has not sent device details yet"}
+
+
 @app.get("/api/device")
-def device():
-    return device_info()
+def device(host: str = HostQ):
+    return _device_of(host)
 
 
 @app.get("/api/report")
 def measurement_report(minutes: float | None = Query(None, gt=0, le=7 * 24 * 60),
-                       start: float | None = None, end: float | None = None):
+                       start: float | None = None, end: float | None = None, host: str = HostQ):
     now = time.time()
     if start is None:
         start = now - (minutes or 60) * 60
     end = min(end or now, now)
     if end <= start:
         raise HTTPException(422, "end must be after start")
-    return build_measurement_report(app.state.db, start, end, device_info(), settings.thresholds)
+    rep = build_measurement_report(app.state.db, start, end, _device_of(host), settings.thresholds, host=host)
+    h = app.state.db.get_host(host)
+    rep["host_name"] = h["name"] if h else host
+    return rep
 
 
 @app.get("/report", include_in_schema=False)

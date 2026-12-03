@@ -28,6 +28,7 @@ class Settings:
     allow_actions: bool = os.getenv("CLOUDPULSE_ALLOW_ACTIONS", "1") != "0"   # self-healing buttons
     auto_heal: bool = os.getenv("CLOUDPULSE_AUTO_HEAL", "0") == "1"           # auto-throttle on critical CPU
     allow_stress: bool = os.getenv("CLOUDPULSE_ALLOW_STRESS", "1") != "0"
+    server_name: str = os.getenv("CLOUDPULSE_SERVER_NAME", "")
     thresholds: dict = field(default_factory=lambda: {
         "cpu": Thresholds(_f("CPU_WARN", 75), _f("CPU_CRIT", 90)),
         "memory": Thresholds(_f("MEM_WARN", 80), _f("MEM_CRIT", 92)),

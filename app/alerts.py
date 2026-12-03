@@ -46,7 +46,8 @@ def _fmt(res: str, v: float) -> str:
     return f"{v:.1f}{UNITS[res]}"
 
 
-def build_alert(a: Anomaly, metric: dict) -> dict:
+def build_alert(a: Anomaly, metric: dict, processes: list[dict] | None = None) -> dict:
+    """processes: the machine's process list when it is remote (agent); None = read this machine live."""
     label = LABELS[a.resource]
     value_s = _fmt(a.resource, a.value)
 
@@ -83,12 +84,15 @@ def build_alert(a: Anomaly, metric: dict) -> dict:
         "warning": "Warning - not failing yet, but should be investigated before it becomes critical.",
     }[a.severity]
 
-    processes = []
+    procs_in, processes = processes, []
     if a.resource in ("cpu", "memory"):
-        try:
-            processes = top_processes(a.resource, 5)
-        except Exception:
-            processes = []
+        if procs_in is not None:
+            processes = sorted(procs_in, key=lambda p: p.get(a.resource, 0), reverse=True)[:5]
+        else:
+            try:
+                processes = top_processes(a.resource, 5)
+            except Exception:
+                processes = []
 
     recs = list(RECOMMENDATIONS[a.resource])
     if a.kind == "forecast":

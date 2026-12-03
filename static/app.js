@@ -3,7 +3,13 @@ const REFRESH_MS = 5000;
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+// Selected machine: "server" = the computer CloudPulse runs on; others are agents (agent.py).
+let HOST = localStorage.getItem("cloudpulse_host") || "server";
+const isLocal = () => HOST === "server";
+const withHost = (path) => path + (path.includes("?") ? "&" : "?") + "host=" + encodeURIComponent(HOST);
+
 async function api(path, opts) {
+  if (!opts && path !== "/api/hosts") path = withHost(path);   // every read is for the selected machine
   const r = await fetch(path, opts);
   if (r.status === 401) { location.href = "/login"; throw new Error("not authenticated"); }
   if (!r.ok) throw new Error(`${path}: ${r.status}`);
@@ -181,7 +187,7 @@ async function loadFixes(alertId) {
   try {
     const r = await api(`/api/alerts/${alertId}/actions`);
     healCache[alertId] = r.actions;
-    if (!r.enabled) { box.innerHTML = '<span class="muted">Self-healing is disabled on this server.</span>'; return; }
+    if (!r.enabled) { box.innerHTML = `<span class="muted">${esc(r.reason || "Self-healing is disabled on this server.")}</span>`; return; }
     if (!r.actions.length) { box.innerHTML = '<span class="muted">No automatic fix for this alert type; follow the recommended actions above.</span>'; return; }
     box.innerHTML = `<b>Self-healing actions</b> <span class="muted">(each shows a preview before anything changes)</span><div class="fixes">${
       r.actions.map((x, i) => `<button class="fix risk-${x.risk}" onclick="previewFix(${alertId}, ${i})" title="${esc(x.summary)}">${esc(x.label)}${x.target.name ? `: ${esc(x.target.name)}` : ""} <small>${x.risk} risk</small></button>`).join("")
@@ -231,11 +237,47 @@ function startCountdown(b, seconds) {
   tick();
 }
 
-async function init() {
-  try {
+let HOSTS = [];
+async function refreshHosts() {
+  HOSTS = await api("/api/hosts");
+  if (!HOSTS.some((h) => h.id === HOST)) HOST = "server";
+  const sel = $("#host-sel");
+  sel.innerHTML = HOSTS.map((h) => `<option value="${esc(h.id)}">${h.online ? "●" : "○"} ${esc(h.name)}${h.local ? "" : h.online ? "" : " (offline)"}</option>`).join("")
+    || '<option value="server">this server</option>';
+  sel.value = HOST;
+  await showHostInfo();
+}
+
+async function showHostInfo() {
+  const h = HOSTS.find((x) => x.id === HOST);
+  if (isLocal()) {
     const s = await api("/api/system");
     $("#sysinfo").textContent = `${s.hostname} · ${s.os} · ${s.cpu_cores} cores`;
+  } else {
+    const seen = h?.last_seen ? `last data ${fmtTime(h.last_seen)}` : "no data yet";
+    $("#sysinfo").textContent = `${h?.name ?? HOST} · ${h?.os ?? "agent"}${h?.cores ? ` · ${h.cores} cores` : ""} · via agent · ${seen}`;
+  }
+  // Stress test and fix-it actions act on the server's own machine only
+  $("#stress").hidden = !isLocal();
+  $("#report-link").href = `/report?host=${encodeURIComponent(HOST)}`;
+}
+
+function selectHost(id) {
+  HOST = id; localStorage.setItem("cloudpulse_host", id);
+  [usageChart, healthChart, netChart, diskChart].forEach((c) => { c.data.labels = []; c.data.datasets.forEach((d) => (d.data = [])); c.update(); });
+  ["cpu", "memory", "disk", "network"].forEach((r) => setCard(r, "–", "", "", 0));
+  showHostInfo().catch(() => {});
+  tickAll();
+}
+
+function tickAll() { refreshCurrent(); refreshHistory(); refreshAlerts(); refreshProcesses(); refreshHealth(); refreshIncidents(); refreshActions(); }
+
+async function init() {
+  try {
+    await refreshHosts();
   } catch (e) { $("#sysinfo").textContent = "backend unreachable"; }
+  $("#host-sel").addEventListener("change", (e) => selectHost(e.target.value));
+  setInterval(refreshHosts, 30000);
   try {
     const st = await api("/api/demo/stress/status");
     if (st.running) startCountdown($("#stress"), st.seconds_left);
@@ -255,7 +297,6 @@ async function init() {
       startCountdown(b, r.seconds);
     } catch (e) { alert("Could not start: " + e.message); }
   });
-  const tick = () => { refreshCurrent(); refreshHistory(); refreshAlerts(); refreshProcesses(); refreshHealth(); refreshIncidents(); refreshActions(); };
-  tick(); setInterval(tick, REFRESH_MS);
+  tickAll(); setInterval(tickAll, REFRESH_MS);
 }
 init();

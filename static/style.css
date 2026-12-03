@@ -4,7 +4,9 @@ header{display:flex;align-items:center;gap:20px;padding:14px 24px;border-bottom:
 .brand{font-weight:700;font-size:20px;display:flex;align-items:center;gap:10px}
 .pulse{width:12px;height:12px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 0 rgba(46,204,113,.7);animation:p 1.8s infinite}
 @keyframes p{70%{box-shadow:0 0 0 10px rgba(46,204,113,0)}100%{box-shadow:0 0 0 0 rgba(46,204,113,0)}}
-#sysinfo{flex:1}.muted{color:var(--muted);font-size:13px}
+#sysinfo{flex:1}
+.hostpick{display:flex;align-items:center;gap:8px}
+.hostpick select{background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:inherit;max-width:240px}.muted{color:var(--muted);font-size:13px}
 main{padding:20px 24px;max-width:1400px;margin:auto}
 .cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin-bottom:18px}
 .card,.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}

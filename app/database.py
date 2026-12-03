@@ -41,6 +41,14 @@ CREATE TABLE IF NOT EXISTS incidents (
     status TEXT NOT NULL DEFAULT 'open'
 );
 CREATE INDEX IF NOT EXISTS idx_incidents_start ON incidents(start);
+CREATE TABLE IF NOT EXISTS hosts (
+    id TEXT PRIMARY KEY,
+    name TEXT,
+    kind TEXT NOT NULL,
+    last_seen REAL,
+    device TEXT,
+    processes TEXT
+);
 CREATE TABLE IF NOT EXISTS actions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     timestamp REAL NOT NULL,
@@ -54,7 +62,12 @@ CREATE TABLE IF NOT EXISTS actions (
 """
 
 # Columns added after v1; added to existing databases on startup.
-MIGRATIONS = {"alerts": {"root_cause": "TEXT", "incident_id": "INTEGER"}}
+MIGRATIONS = {
+    "alerts": {"root_cause": "TEXT", "incident_id": "INTEGER", "host": "TEXT NOT NULL DEFAULT 'server'"},
+    "metrics": {"host": "TEXT NOT NULL DEFAULT 'server'"},
+    "incidents": {"host": "TEXT NOT NULL DEFAULT 'server'"},
+}
+LOCAL = "server"   # id of the machine CloudPulse itself runs on
 
 
 class Database:
@@ -71,6 +84,8 @@ class Database:
             for col, typ in cols.items():
                 if col not in have:
                     self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")
+        self._conn.executescript("CREATE INDEX IF NOT EXISTS idx_metrics_host_ts ON metrics(host, timestamp);"
+                                 "CREATE INDEX IF NOT EXISTS idx_alerts_host_ts ON alerts(host, timestamp);")
         self._conn.commit()
 
     @contextmanager
@@ -87,19 +102,17 @@ class Database:
     # ---- metrics ----
     def insert_metric(self, m: dict) -> None:
         core = ("timestamp", "cpu", "memory", "disk", "net_up_mbps", "net_down_mbps")
-        extra = {k: v for k, v in m.items() if k not in core}
+        extra = {k: v for k, v in m.items() if k not in core and k != "host"}
         with self._cursor() as c:
             c.execute(
-                "INSERT INTO metrics (timestamp,cpu,memory,disk,net_up_mbps,net_down_mbps,extra) VALUES (?,?,?,?,?,?,?)",
-                (*[m.get(k) for k in core], json.dumps(extra)),
+                "INSERT INTO metrics (timestamp,cpu,memory,disk,net_up_mbps,net_down_mbps,extra,host) VALUES (?,?,?,?,?,?,?,?)",
+                (*[m.get(k) for k in core], json.dumps(extra), m.get("host") or LOCAL),
             )
 
-    def recent_metrics(self, limit: int = 120, since: float | None = None) -> list[dict]:
+    def recent_metrics(self, limit: int = 120, since: float | None = None, host: str = LOCAL) -> list[dict]:
         with self._cursor() as c:
-            if since:
-                c.execute("SELECT * FROM metrics WHERE timestamp>=? ORDER BY timestamp DESC LIMIT ?", (since, limit))
-            else:
-                c.execute("SELECT * FROM metrics ORDER BY timestamp DESC LIMIT ?", (limit,))
+            c.execute("SELECT * FROM metrics WHERE host=? AND timestamp>=? ORDER BY timestamp DESC LIMIT ?",
+                      (host, since or 0, limit))
             rows = c.fetchall()
         out = []
         for r in reversed(rows):
@@ -113,15 +126,17 @@ class Database:
         with self._cursor() as c:
             c.execute(
                 "INSERT INTO alerts (timestamp,resource,severity,kind,value,title,explanation,recommendations,processes,"
-                "root_cause,incident_id) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "root_cause,incident_id,host) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                 (a["timestamp"], a["resource"], a["severity"], a["kind"], a["value"], a["title"],
                  json.dumps(a["explanation"]), json.dumps(a["recommendations"]), json.dumps(a.get("processes", [])),
-                 json.dumps(a.get("root_cause")), a.get("incident_id")),
+                 json.dumps(a.get("root_cause")), a.get("incident_id"), a.get("host") or LOCAL),
             )
             return c.lastrowid
 
-    def list_alerts(self, severity=None, resource=None, limit=100, since=None, incident_id=None) -> list[dict]:
+    def list_alerts(self, severity=None, resource=None, limit=100, since=None, incident_id=None, host=None) -> list[dict]:
         q, args = "SELECT * FROM alerts WHERE 1=1", []
+        if host is not None:
+            q += " AND host=?"; args.append(host)
         if incident_id is not None:
             q += " AND incident_id=?"; args.append(incident_id)
         if severity:
@@ -180,13 +195,14 @@ class Database:
             c.execute("UPDATE alerts SET acknowledged=1 WHERE id=?", (alert_id,))
             return c.rowcount > 0
 
-    def alert_counts(self, since: float) -> dict:
+    def alert_counts(self, since: float, host: str = LOCAL) -> dict:
         with self._cursor() as c:
-            c.execute("SELECT severity, COUNT(*) n FROM alerts WHERE timestamp>=? GROUP BY severity", (since,))
+            c.execute("SELECT severity, COUNT(*) n FROM alerts WHERE host=? AND timestamp>=? GROUP BY severity",
+                      (host, since))
             return {r["severity"]: r["n"] for r in c.fetchall()}
 
-    def metrics_between(self, start: float, end: float, limit: int = 2000) -> list[dict]:
-        rows = self.recent_metrics(limit=limit, since=start)
+    def metrics_between(self, start: float, end: float, limit: int = 2000, host: str = LOCAL) -> list[dict]:
+        rows = self.recent_metrics(limit=limit, since=start, host=host)
         return [r for r in rows if r["timestamp"] <= end]
 
     # ---- incidents ----
@@ -195,16 +211,16 @@ class Database:
         d["resources"] = json.loads(d["resources"])
         return d
 
-    def open_incident(self) -> dict | None:
+    def open_incident(self, host: str = LOCAL) -> dict | None:
         with self._cursor() as c:
-            c.execute("SELECT * FROM incidents WHERE status='open' ORDER BY start DESC LIMIT 1")
+            c.execute("SELECT * FROM incidents WHERE status='open' AND host=? ORDER BY start DESC LIMIT 1", (host,))
             r = c.fetchone()
         return self._incident_row(r) if r else None
 
-    def create_incident(self, ts: float, severity: str, resources: list[str], title: str) -> int:
+    def create_incident(self, ts: float, severity: str, resources: list[str], title: str, host: str = LOCAL) -> int:
         with self._cursor() as c:
-            c.execute("INSERT INTO incidents (start,last_alert,severity,resources,alert_count,title) VALUES (?,?,?,?,1,?)",
-                      (ts, ts, severity, json.dumps(resources), title))
+            c.execute("INSERT INTO incidents (start,last_alert,severity,resources,alert_count,title,host) "
+                      "VALUES (?,?,?,?,1,?,?)", (ts, ts, severity, json.dumps(resources), title, host))
             return c.lastrowid
 
     def update_incident(self, inc_id: int, **fields) -> None:
@@ -220,10 +236,47 @@ class Database:
             r = c.fetchone()
         return self._incident_row(r) if r else None
 
-    def list_incidents(self, limit: int = 50, since: float | None = None) -> list[dict]:
+    def list_incidents(self, limit: int = 50, since: float | None = None, host: str | None = None) -> list[dict]:
         with self._cursor() as c:
-            c.execute("SELECT * FROM incidents WHERE start>=? ORDER BY start DESC LIMIT ?", (since or 0, limit))
+            if host is None:
+                c.execute("SELECT * FROM incidents WHERE start>=? ORDER BY start DESC LIMIT ?", (since or 0, limit))
+            else:
+                c.execute("SELECT * FROM incidents WHERE host=? AND start>=? ORDER BY start DESC LIMIT ?",
+                          (host, since or 0, limit))
             return [self._incident_row(r) for r in c.fetchall()]
+
+    # ---- hosts (machines being monitored) ----
+    def upsert_host(self, host_id: str, name: str, kind: str, device: dict | None = None,
+                    processes: list | None = None, seen: float | None = None) -> None:
+        with self._cursor() as c:
+            c.execute("INSERT INTO hosts (id,name,kind,last_seen) VALUES (?,?,?,?) "
+                      "ON CONFLICT(id) DO UPDATE SET name=excluded.name, kind=excluded.kind, last_seen=excluded.last_seen",
+                      (host_id, name, kind, seen or time.time()))
+            if device is not None:
+                c.execute("UPDATE hosts SET device=? WHERE id=?", (json.dumps(device), host_id))
+            if processes is not None:
+                c.execute("UPDATE hosts SET processes=? WHERE id=?", (json.dumps(processes), host_id))
+
+    def get_host(self, host_id: str) -> dict | None:
+        with self._cursor() as c:
+            c.execute("SELECT * FROM hosts WHERE id=?", (host_id,))
+            r = c.fetchone()
+        if not r:
+            return None
+        d = dict(r)
+        d["device"] = json.loads(d["device"] or "null")
+        d["processes"] = json.loads(d["processes"] or "null")
+        return d
+
+    def list_hosts(self) -> list[dict]:
+        with self._cursor() as c:
+            c.execute("SELECT id,name,kind,last_seen,device FROM hosts ORDER BY kind='local' DESC, name")
+            rows = [dict(r) for r in c.fetchall()]
+        for d in rows:
+            dev = json.loads(d.pop("device") or "null") or {}
+            d["os"] = dev.get("os")
+            d["cores"] = dev.get("cpu_logical_cores")
+        return rows
 
     def purge_older_than(self, hours: float) -> None:
         cutoff = time.time() - hours * 3600

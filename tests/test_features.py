@@ -131,12 +131,12 @@ def test_api_features_end_to_end():
         r = c.post("/api/metrics", json={"timestamp": now, "cpu": 97, "memory": 40, "disk": 50}).json()
         alert = r["alerts"][0]
         assert alert["root_cause"]["summary"] and alert["incident_id"]
-        h = c.get("/api/health-score").json()
+        h = c.get("/api/health-score?host=agent").json()
         assert 0 <= h["score"] < 100 and h["grade"]
-        assert c.get("/api/metrics/history?minutes=10").json()[-1]["health"] == h["score"]
-        fc = c.get("/api/forecast").json()
+        assert c.get("/api/metrics/history?minutes=10&host=agent").json()[-1]["health"] == h["score"]
+        fc = c.get("/api/forecast?host=agent").json()
         assert "cpu" in fc and "confidence" in fc["cpu"]
-        incs = c.get("/api/incidents").json()
+        incs = c.get("/api/incidents?host=agent").json()
         iid = incs[0]["id"]
         assert c.get(f"/api/incidents/{iid}").json()["incident"]["id"] == iid
         md = c.get(f"/api/incidents/{iid}/report.md")

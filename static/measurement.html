@@ -30,6 +30,7 @@ section{break-inside:avoid-page}
 <body>
 <div class="controls">
   <a href="/">← Dashboard</a>
+  <div class="grp"><label>Machine</label><select id="host-sel"></select></div>
   <div class="grp"><label>Past window</label>
     <button data-min="15">15 min</button><button data-min="60" class="on">1 hour</button><button data-min="360">6 hours</button><button data-min="1440">24 hours</button></div>
   <div class="grp"><label>Custom</label><input type="datetime-local" id="from"><span>→</span><input type="datetime-local" id="to"><button id="custom">Apply</button></div>
@@ -80,7 +81,7 @@ function render(r) {
       <td>${r.seconds_above_warning[k] != null ? dur(r.seconds_above_warning[k]) : "–"}</td></tr>` : "";
   $("#page").innerHTML = `
   <header><h1>CloudPulse measurement report</h1>
-   <div class="muted">${esc(d.hostname)} · ${dt(r.start)} → ${dt(r.end)} (${dur(r.duration_seconds)}) · ${r.samples} samples · generated ${dt(r.generated)}</div></header>
+   <div class="muted">${esc(r.host_name || d.hostname)} · ${dt(r.start)} → ${dt(r.end)} (${dur(r.duration_seconds)}) · ${r.samples} samples · generated ${dt(r.generated)}</div></header>
 
   <div class="kpis">
    ${["cpu", "memory", "disk"].map((k) => `<div class="kpi"><div class="l">${RES[k]} avg / peak</div><div class="v">${s[k] ? `${s[k].avg}%` : "–"}</div><div class="muted">peak ${s[k]?.max ?? "–"}%</div></div>`).join("")}
@@ -142,7 +143,11 @@ function render(r) {
   charts.push(new Chart($("#c4"), { type: "line", data: { labels, datasets: [line("Health", "health", "#1f9d55")] }, options: opts(100) }));
 }
 
+let HOST = new URLSearchParams(location.search).get("host") || localStorage.getItem("cloudpulse_host") || "server";
+let lastQ = "minutes=60";
 async function load(q) {
+  lastQ = q;
+  q = `${q}&host=${encodeURIComponent(HOST)}`;
   $("#page").innerHTML = '<p class="muted">Loading report…</p>';
   try { render(await api(`/api/report?${q}`)); history.replaceState(null, "", `/report?${q}`); }
   catch (e) { $("#page").innerHTML = `<p>Could not build the report: ${esc(e.message)}</p>`; }
@@ -182,8 +187,16 @@ $("#pdf").addEventListener("click", async () => {
   b.disabled = false; b.textContent = "Download PDF";
 });
 
-const q = location.search.slice(1) || "minutes=60";
-const qm = new URLSearchParams(q).get("minutes");
+const params = new URLSearchParams(location.search);
+params.delete("host");
+const q = params.toString() || "minutes=60";
+const qm = params.get("minutes");
 document.querySelectorAll("[data-min]").forEach((x) => x.classList.toggle("on", x.dataset.min === qm));
+api("/api/hosts").then((hosts) => {
+  const sel = $("#host-sel");
+  sel.innerHTML = hosts.map((h) => `<option value="${esc(h.id)}">${esc(h.name)}${h.online ? "" : " (offline)"}</option>`).join("");
+  sel.value = HOST;
+  sel.addEventListener("change", () => { HOST = sel.value; localStorage.setItem("cloudpulse_host", HOST); load(lastQ); });
+}).catch(() => {});
 load(q);
 </script></body></html>

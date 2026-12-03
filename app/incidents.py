@@ -18,13 +18,14 @@ def _title(resources: list[str]) -> str:
 
 
 class IncidentTracker:
-    def __init__(self, db: Database, quiet_gap: float = QUIET_GAP):
+    def __init__(self, db: Database, quiet_gap: float = QUIET_GAP, host: str = "server"):
         self.db = db
         self.gap = quiet_gap
+        self.host = host
 
     def on_alert(self, alert: dict) -> int:
         ts = alert["timestamp"]
-        inc = self.db.open_incident()
+        inc = self.db.open_incident(self.host)
         if inc and ts - inc["last_alert"] <= self.gap:
             resources = inc["resources"] + ([alert["resource"]] if alert["resource"] not in inc["resources"] else [])
             sev = max(inc["severity"], alert["severity"], key=SEV_ORDER.index)
@@ -33,11 +34,11 @@ class IncidentTracker:
             return inc["id"]
         if inc:  # stale open incident: close it before starting a new one
             self.db.update_incident(inc["id"], status="resolved", end=inc["last_alert"])
-        return self.db.create_incident(ts, alert["severity"], [alert["resource"]], _title([alert["resource"]]))
+        return self.db.create_incident(ts, alert["severity"], [alert["resource"]], _title([alert["resource"]]), self.host)
 
     def maybe_resolve(self, overall_status: str, now: float | None = None) -> int | None:
         now = now or time.time()
-        inc = self.db.open_incident()
+        inc = self.db.open_incident(self.host)
         if inc and overall_status == "normal" and now - inc["last_alert"] >= self.gap:
             self.db.update_incident(inc["id"], status="resolved", end=now)
             return inc["id"]
@@ -59,7 +60,7 @@ def build_report(db: Database, inc_id: int) -> dict | None:
         return None
     alerts = sorted(db.list_alerts(incident_id=inc_id, limit=1000), key=lambda a: a["timestamp"])
     end = inc["end"] or time.time()
-    metrics = db.metrics_between(inc["start"] - 300, end + 60)
+    metrics = db.metrics_between(inc["start"] - 300, end + 60, host=inc.get("host") or "server")
     during = [m for m in metrics if inc["start"] - 30 <= m["timestamp"] <= end] or metrics
     before = [m for m in metrics if m["timestamp"] < inc["start"] - 30]
 

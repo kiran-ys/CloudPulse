@@ -192,23 +192,31 @@ Data lives in the `cloudpulse-data` Docker volume and survives restarts and rede
 - Leave `CLOUDPULSE_PASSWORD` empty only for local development; that disables the login.
 - `.env` holds the secrets and is git-ignored.
 
-### Monitoring another machine
+### Monitoring more machines (machine selector)
+Run the agent on any other computer, for example your laptop, pointing at the server:
 ```bash
-CLOUDPULSE_AGENT_KEY=<key from .env> python agent.py https://<your-domain> 5
+CLOUDPULSE_AGENT_KEY=<server's agent key> python agent.py https://<your-server> 5
 ```
-Note: the server stores every sample in one time series, so use one data source per server
-(the built-in loop or a single agent). Set `CLOUDPULSE_INTERVAL=0` on the server to disable its own loop.
+The machine then appears in the **Machine** selector at the top of the dashboard and on the
+measurement report page. Every machine has its own history, alerts, incidents, health score,
+forecasts and root-cause analysis; the agent also sends its top processes and device details.
+`CLOUDPULSE_HOST_ID` / `CLOUDPULSE_HOST_NAME` override the id and label (default: hostname).
+The stress test and fix-it actions only act on the machine the server itself runs on.
+On Render, the agent key is the `CLOUDPULSE_AGENT_KEY` value under the service's **Environment** tab.
 
 ## API
+Every read endpoint takes `?host=<id>` (default `server`, the machine CloudPulse runs on).
+
 | Method | Path | Description |
 |---|---|---|
 | POST | `/api/login`, `/api/logout` | Start or end a dashboard session |
 | GET | `/api/me` | Current user |
 | GET | `/api/health` | Service health (public) |
 | GET | `/api/system` | Host info |
+| GET | `/api/hosts` | Monitored machines (this server + agents) and whether each is online |
 | GET | `/api/metrics/current` | Latest sample and per-resource status (normal / warning / critical) |
 | GET | `/api/metrics/history?minutes=15` | Time series |
-| POST | `/api/metrics` | Push a sample (used by agents); returns any alerts it raised |
+| POST | `/api/metrics` | Push a sample (used by agents, with `host_id`); returns any alerts it raised |
 | GET | `/api/alerts?severity=&resource=&hours=` | Alert history with filters |
 | POST | `/api/alerts/{id}/ack` | Acknowledge an alert |
 | GET | `/api/alerts/summary` | Counts per severity |

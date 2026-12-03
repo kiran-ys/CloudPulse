@@ -41,12 +41,13 @@ def downsample(rows: list[dict], n: int = MAX_POINTS) -> list[dict]:
     return out
 
 
-def build_measurement_report(db: Database, start: float, end: float, device: dict, thresholds: dict) -> dict:
-    rows = db.metrics_between(start, end, limit=200_000)
-    alerts = sorted(db.list_alerts(limit=1000, since=start), key=lambda a: a["timestamp"])
+def build_measurement_report(db: Database, start: float, end: float, device: dict, thresholds: dict,
+                             host: str = "server") -> dict:
+    rows = db.metrics_between(start, end, limit=200_000, host=host)
+    alerts = sorted(db.list_alerts(limit=1000, since=start, host=host), key=lambda a: a["timestamp"])
     alerts = [a for a in alerts if a["timestamp"] <= end]
-    incidents = [i for i in db.list_incidents(limit=500) if i["start"] <= end and (i["end"] or time.time()) >= start]
-    actions = db.list_actions(limit=500, since=start, until=end)
+    incidents = [i for i in db.list_incidents(limit=500, host=host) if i["start"] <= end and (i["end"] or time.time()) >= start]
+    actions = db.list_actions(limit=500, since=start, until=end) if host == "server" else []
     net = [value_of(r, "network") for r in rows]
     summary = {
         "cpu": stats([r.get("cpu") for r in rows]),
@@ -65,7 +66,7 @@ def build_measurement_report(db: Database, start: float, end: float, device: dic
     for a in alerts:
         by_sev[a["severity"]] = by_sev.get(a["severity"], 0) + 1
     return {
-        "generated": time.time(), "start": start, "end": end,
+        "generated": time.time(), "start": start, "end": end, "host": host,
         "duration_seconds": int(end - start), "samples": len(rows),
         "device": device, "summary": summary, "seconds_above_warning": time_over,
         "thresholds": {k: vars(v) for k, v in thresholds.items()},
